@@ -1,0 +1,336 @@
+export type CharacterGender = 'male' | 'female';
+
+export type CameraMode = 'follow' | 'overview';
+
+export type GamePhase = 'start' | 'playing';
+
+export type InventoryKey =
+  | 'cups'
+  | 'coffeePowder'
+  | 'milk'
+  | 'sugar'
+  | 'rawFries'
+  | 'rawPatties'
+  | 'buns'
+  | 'coffeeMachines';
+
+export type CafeStaffRole = 'orderManager' | 'cook' | 'waiter' | 'cleaner';
+
+export type OfficeWorkerTier = 'analyst' | 'strategist' | 'operations' | 'vp';
+
+export type CustomerState =
+  | 'entering'
+  | 'ordering'
+  | 'waiting'
+  | 'drinking'
+  | 'leaving';
+
+export type AnimClip = 'idle' | 'walk' | 'run' | 'work' | 'sit';
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface AabbCollider {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  minY: number;
+  maxY: number;
+}
+
+export interface SeatSpot {
+  id: number;
+  label: string;
+  x: number;
+  z: number;
+  facingYaw: number;
+  tableX: number;
+  tableZ: number;
+  tableY: number;
+  style: 'booth' | 'bistro' | 'lounge' | 'bar';
+}
+
+export interface DeskSpot {
+  index: number;
+  label: string;
+  x: number;
+  z: number;
+  facingYaw: number;
+  unlockCost: number;
+}
+
+export interface InventoryState {
+  cups: number;
+  coffeePowder: number;
+  milk: number;
+  sugar: number;
+  rawFries: number;
+  rawPatties: number;
+  buns: number;
+  coffeeMachines: number;
+}
+
+export type CookingSlotState = 'idle' | 'cooking' | 'ready' | 'burnt';
+
+export type CookingSlotId = 'fryer-1' | 'fryer-2' | 'grill-1' | 'grill-2';
+
+export type GrillQuality = 'raw' | 'undercooked' | 'good' | 'overcooked' | 'burnt';
+
+export type HeldItemKind =
+  | 'none'
+  | 'raw_patty'
+  | 'bun'
+  | 'wrapper'
+  | 'cooked_patty'
+  | 'fries_basket'
+  | 'burger_tray'
+  | 'coffee_cup'
+  | 'burnt_item';
+
+export interface HeldTrayContents {
+  hasBurger: boolean;
+  hasFries: boolean;
+  hasCoffee: boolean;
+  quality: GrillQuality;
+  drinkName?: string;
+}
+
+export interface AssemblyBoardState {
+  hasWrapper: boolean;
+  hasBun: boolean;
+  hasPatty: boolean;
+  pattyQuality: GrillQuality;
+  hasFries: boolean;
+  hasCoffee: boolean;
+}
+
+export interface CookingSlot {
+  id: CookingSlotId;
+  station: 'fryer' | 'grill';
+  label: string;
+  state: CookingSlotState;
+  elapsed: number;
+  duration: number;
+  burnElapsed: number;
+  burnDuration: number;
+  flipped: boolean;
+  sideACook: number;
+  isFlipped: boolean;
+  sideBCook: number;
+  quality: GrillQuality;
+}
+
+export interface KitchenHoldingState {
+  cookedFries: number;
+  cookedPatties: number;
+  assembledTrays: number;
+}
+
+export interface CafeStaffMember {
+  id: CafeStaffRole;
+  name: string;
+  roleLabel: string;
+  hired: boolean;
+  active: boolean;
+  hireCost: number;
+  wagePerMinute: number;
+  badgeColor: string;
+  uniformHex: number;
+  accentHex: number;
+  x: number;
+  z: number;
+  yaw: number;
+  targetX: number;
+  targetZ: number;
+  anim: AnimClip;
+  workTimer: number;
+}
+
+export interface OfficeWorker {
+  id: string;
+  deskIndex: number;
+  tier: OfficeWorkerTier;
+  name: string;
+  title: string;
+  hireCost: number;
+  popularityBonus: number;
+  profitMultiplierBonus: number;
+  suitHex: number;
+  accentHex: number;
+  gender: CharacterGender;
+}
+
+export type OrderTicketType = 'coffee' | 'fries' | 'burger' | 'combo';
+
+export interface CustomerOrder {
+  id: number;
+  customerId: number;
+  seatId: number;
+  seatNumber: number;
+  orderType: OrderTicketType;
+  label: string;
+  drinkName: string;
+  needsBurger: boolean;
+  needsFries: boolean;
+  needsCoffee: boolean;
+  basePrice: number;
+  status: 'needs_order' | 'queued' | 'brewing' | 'ready' | 'served';
+  brewProgress: number;
+  patience: number;
+  maxPatience: number;
+}
+
+export interface CustomerEntity {
+  id: number;
+  seatId: number;
+  gender: CharacterGender;
+  shirtHex: number;
+  hairHex: number;
+  skinHex: number;
+  state: CustomerState;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  anim: AnimClip;
+  drinkName: string;
+  orderType: OrderTicketType;
+  stateTimer: number;
+  patience: number;
+  maxPatience: number;
+  dirtyLeft: boolean;
+}
+
+export interface SeatRuntime {
+  seatId: number;
+  occupiedBy: number | null;
+  isDirty: boolean;
+}
+
+export interface InteractionPrompt {
+  id:
+    | 'office-pc'
+    | 'counter'
+    | 'espresso'
+    | 'storage'
+    | 'table-clean'
+    | 'table-serve'
+    | 'fryer'
+    | 'grill'
+    | 'assembly'
+    | 'trash'
+    | 'prep-rack';
+  keyLabel: string;
+  actionLabel: string;
+  detail: string;
+  targetSeatId?: number;
+  targetSlotId?: CookingSlotId;
+}
+
+export interface CafeToast {
+  id: number;
+  text: string;
+  tone: 'info' | 'success' | 'warn';
+  ttl: number;
+}
+
+export interface DaySummary {
+  dayNumber: number;
+  ordersServed: number;
+  happyGuests: number;
+  unhappyGuests: number;
+  tips: number;
+  revenue: number;
+  expenses: number;
+  netProfit: number;
+  xpEarned: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+}
+
+export interface PersistedCafeData {
+  version: 1;
+  cafeName: string;
+  gender: CharacterGender;
+  cash: number;
+  totalRevenue: number;
+  totalServed: number;
+  dayTime: number;
+  dayNumber?: number;
+  clockMinutes?: number;
+  level?: number;
+  xp?: number;
+  cleanliness: number;
+  inventory: Partial<InventoryState>;
+  kitchenHolding?: Partial<KitchenHoldingState>;
+  hiredCafeStaff: Partial<Record<CafeStaffRole, { hired: boolean; active: boolean }>>;
+  unlockedDesks: number;
+  officeWorkers: Array<{ deskIndex: number; tier: OfficeWorkerTier }>;
+}
+
+export interface CafeHudSnapshot {
+  cafeName: string;
+  gender: CharacterGender;
+  phase: GamePhase;
+  cameraMode: CameraMode;
+  cash: number;
+  totalRevenue: number;
+  totalServed: number;
+  popularity: number;
+  profitMultiplier: number;
+  cleanliness: number;
+  dayNumber: number;
+  clockLabel: string;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  activeCustomers: number;
+  maxSeats: number;
+  pendingOrders: number;
+  brewingOrders: number;
+  readyOrders: number;
+  dirtyTables: number;
+  inventory: InventoryState;
+  kitchenHolding: KitchenHoldingState;
+  heldItem: HeldItemKind;
+  heldQuality: GrillQuality;
+  heldTray: HeldTrayContents | null;
+  assemblyBoard: AssemblyBoardState;
+  activeTickets: CustomerOrder[];
+  cookingSlots: CookingSlot[];
+  daySummary: DaySummary | null;
+  cafeStaff: CafeStaffMember[];
+  officeWorkers: OfficeWorker[];
+  unlockedDesks: number;
+  maxDesks: number;
+  prompt: InteractionPrompt | null;
+  playerFloor: 1 | 2;
+  toast: CafeToast | null;
+  lowStockKeys: InventoryKey[];
+}
+
+export interface OfficePcTabData {
+  cash: number;
+  popularity: number;
+  profitMultiplier: number;
+  inventory: InventoryState;
+  cafeStaff: CafeStaffMember[];
+  officeWorkers: OfficeWorker[];
+  unlockedDesks: number;
+  maxDesks: number;
+  totalRevenue: number;
+  totalServed: number;
+  cleanliness: number;
+}
+
+export interface BusinessInsight {
+  headline: string;
+  tip: string;
+  source: 'fallback' | 'ai';
+}

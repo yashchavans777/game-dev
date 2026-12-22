@@ -1,0 +1,158 @@
+import './style.css';
+import { CafeEngine } from './game/cafeEngine.ts';
+import { CafeStore } from './game/store.ts';
+import { createBusinessAdvisor } from './services/businessAdvisor.ts';
+import { DaySummaryOverlay } from './ui/daySummaryOverlay.ts';
+import { CafeHud } from './ui/hud.ts';
+import { OfficePcModal } from './ui/officePcModal.ts';
+import { StartOverlay } from './ui/startOverlay.ts';
+
+function bootstrap(): void {
+  const app = document.querySelector<HTMLDivElement>('#app');
+  if (!app) {
+    throw new Error('Root element #app not found.');
+  }
+
+  app.innerHTML = '';
+
+  const viewport = document.createElement('div');
+  viewport.id = 'game-viewport';
+  app.appendChild(viewport);
+
+  const store = new CafeStore();
+  const advisor = createBusinessAdvisor();
+
+  let engine: CafeEngine | null = null;
+  let hud: CafeHud | null = null;
+  let pcModal: OfficePcModal | null = null;
+  let startOverlay: StartOverlay | null = null;
+  let daySummaryOverlay: DaySummaryOverlay | null = null;
+
+  const refreshInsight = (): void => {
+    void advisor.getInsight(store.getHudSnapshot()).then((insight) => {
+      pcModal?.setInsight(insight);
+    });
+  };
+
+  const openOfficePc = (): void => {
+    if (store.phase !== 'playing' || store.daySummary || !pcModal) return;
+    pcModal.open(store.getOfficePcData());
+    engine?.setModalOpen(true);
+    refreshInsight();
+  };
+
+  const closeOfficePc = (): void => {
+    pcModal?.close();
+    engine?.setModalOpen(false);
+  };
+
+  engine = new CafeEngine(viewport, store, {
+    onOpenOfficePc: openOfficePc,
+  });
+
+  hud = new CafeHud(app, {
+    onToggleCamera: () => {
+      store.toggleCameraMode();
+    },
+    onOpenOfficePc: openOfficePc,
+    onInteract: () => {
+      engine?.triggerInteract();
+    },
+    onEndDay: () => {
+      closeOfficePc();
+      store.endDayNow();
+    },
+  });
+
+  daySummaryOverlay = new DaySummaryOverlay(app, () => {
+    store.startNextDay();
+  });
+
+  pcModal = new OfficePcModal(app, {
+    onClose: closeOfficePc,
+    onBuyInventory: (key) => {
+      store.buyInventory(key);
+      refreshInsight();
+    },
+    onHireCafeStaff: (role) => {
+      store.hireCafeStaff(role);
+      refreshInsight();
+    },
+    onToggleCafeStaff: (role) => {
+      store.toggleCafeStaffActive(role);
+      refreshInsight();
+    },
+    onUnlockDesk: () => {
+      store.unlockNextDesk();
+      refreshInsight();
+    },
+    onHireOfficeWorker: (tier) => {
+      store.hireOfficeWorker(tier);
+      refreshInsight();
+    },
+    onDismissOfficeWorker: (workerId) => {
+      store.dismissOfficeWorker(workerId);
+      refreshInsight();
+    },
+  });
+
+  startOverlay = new StartOverlay(
+    app,
+    store.cafeName,
+    store.gender,
+    store.hasSave(),
+    {
+      onLivePreviewChange: (cafeName, gender) => {
+        if (store.phase !== 'start') return;
+        engine?.refreshBranding(cafeName || 'Oak & Ember Café', gender);
+      },
+      onStart: (cafeName, gender, resetProgress) => {
+        store.startNewOrContinue(cafeName, gender, resetProgress);
+        engine?.refreshBranding(store.cafeName, store.gender);
+        startOverlay?.setVisible(false);
+        hud?.update(store.getHudSnapshot());
+      },
+    },
+  );
+
+  const onEscape = (e: KeyboardEvent): void => {
+    if (e.code === 'Escape' && pcModal?.isOpen()) {
+      closeOfficePc();
+    }
+  };
+  window.addEventListener('keydown', onEscape);
+
+  const syncUi = (): void => {
+    const snap = store.getHudSnapshot();
+    hud?.update(snap);
+    daySummaryOverlay?.update(snap.daySummary);
+    if (pcModal?.isOpen()) {
+      pcModal.update(store.getOfficePcData());
+    }
+  };
+
+  const unsubscribe = store.subscribe(syncUi);
+
+  // Periodic lightweight UI sync for live clock/order counters (CafeHud diffs every field)
+  const syncTimer = window.setInterval(() => {
+    if (store.phase !== 'playing') return;
+    syncUi();
+  }, 350);
+
+  syncUi();
+
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      window.removeEventListener('keydown', onEscape);
+      window.clearInterval(syncTimer);
+      unsubscribe();
+      engine?.dispose();
+      hud?.destroy();
+      pcModal?.destroy();
+      startOverlay?.destroy();
+      daySummaryOverlay?.destroy();
+    });
+  }
+}
+
+bootstrap();

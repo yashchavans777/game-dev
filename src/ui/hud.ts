@@ -8,6 +8,9 @@ export interface CafeHudCallbacks {
 }
 
 const ICONS = {
+  cafe: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10h11v6a4.5 4.5 0 0 1-4.5 4.5h-2A4.5 4.5 0 0 1 5 16v-6z" fill="#fffaf0" stroke="#3b1d04" stroke-width="2"/><path d="M16 11.5h2a2.5 2.5 0 0 1 0 5h-2" fill="none" stroke="#fde047" stroke-width="2.2" stroke-linecap="round"/><path d="M8.5 7c0-1.4 1.2-1.8 1.2-3M12 7c0-1.4 1.2-1.8 1.2-3" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round"/></svg>`,
+  spark: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-4.4-8.8-8.7C2 9 4.2 5.5 7.7 5.5c2 0 3.4 1 4.3 2.5.9-1.5 2.3-2.5 4.3-2.5 3.5 0 5.7 3.5 4.5 6.8C19 16.6 12 21 12 21z" fill="#fb7185" stroke="#4c0519" stroke-width="1.9" stroke-linejoin="round"/></svg>`,
+  bolt: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L4.8 13h6l-1.3 8.5L19.2 10.8h-6.1L13 2.5z" fill="#fde047" stroke="#0c4a6e" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
   clock: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="#fef3c7" stroke="#78350f" stroke-width="2"/><path d="M12 7v5.5l3.8 2.2" fill="none" stroke="#92400e" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   coin: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="#fde047" stroke="#713f12" stroke-width="2"/><circle cx="12" cy="12" r="6" fill="#f59e0b" opacity="0.5"/><path d="M12 7.5v9M14.5 9.8c0-1-1.1-1.8-2.5-1.8s-2.5.8-2.5 1.8c0 1.2 1.2 1.6 2.5 2s2.5.8 2.5 2c0 1-1.1 1.8-2.5 1.8s-2.5-.8-2.5-1.8" fill="none" stroke="#451a03" stroke-width="2" stroke-linecap="round"/></svg>`,
   star: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.7 6.3.9-4.5 4.4 1.1 6.2L12 17l-5.7 3 1.1-6.2-4.5-4.4 6.3-.9L12 2.8z" fill="#fde047" stroke="#78350f" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
@@ -67,11 +70,14 @@ export class CafeHud {
   private readonly dayClockEl: HTMLElement;
   private readonly levelEl: HTMLElement;
   private readonly xpFillEl: HTMLElement;
+  private readonly xpPillEl: HTMLElement;
   private readonly cashEl: HTMLElement;
+  private readonly cashPillEl: HTMLElement;
   private readonly popEl: HTMLElement;
   private readonly multEl: HTMLElement;
   private readonly guestsEl: HTMLElement;
   private readonly queueEl: HTMLElement;
+  private readonly ordersPillEl: HTMLElement;
   private readonly heldEl: HTMLElement;
   private readonly stockWarnEl: HTMLElement;
   private readonly ticketsEl: HTMLElement;
@@ -102,6 +108,7 @@ export class CafeHud {
   private lastPromptKey = '';
   private lastToastKey = '';
   private lastTicketsKey = '';
+  private readonly seenTicketIds = new Set<number>();
 
   constructor(parent: HTMLElement, callbacks: CafeHudCallbacks) {
     this.root = document.createElement('div');
@@ -113,10 +120,11 @@ export class CafeHud {
         <div class="hud-left-stack">
           <div class="hud-row-primary">
             <div class="pill-badge pill-brand" data-role="status-widget">
+              <span class="pill-icon">${ICONS.cafe}</span>
               <span class="brand-name" data-role="cafe-name">Oak &amp; Ember Café</span>
               <span class="floor-chip" data-role="floor-badge">F1</span>
             </div>
-            <div class="pill-badge pill-cash">
+            <div class="pill-badge pill-cash" data-role="cash-pill">
               <span class="pill-icon">${ICONS.coin}</span>
               <span class="pill-cash-val" data-role="cash">$320</span>
             </div>
@@ -127,7 +135,7 @@ export class CafeHud {
               <span class="pill-icon">${ICONS.clock}</span>
               <span class="pill-clock-val" data-role="day-clock">Day 01 · 09:00 AM</span>
             </div>
-            <div class="pill-badge pill-xp">
+            <div class="pill-badge pill-xp" data-role="xp-pill">
               <span class="pill-icon pill-icon-star">${ICONS.star}</span>
               <span class="xp-level" data-role="level">Lv. 1</span>
               <div class="xp-gloss-track">
@@ -137,8 +145,8 @@ export class CafeHud {
           </div>
 
           <div class="hud-mini-stats">
-            <span class="mini-pill mini-pop">Pop <strong data-role="pop">36</strong></span>
-            <span class="mini-pill mini-mult">Profit <strong data-role="mult">1.00x</strong></span>
+            <span class="mini-pill mini-pop"><span class="mini-ico">${ICONS.spark}</span>Pop <strong data-role="pop">36</strong></span>
+            <span class="mini-pill mini-mult"><span class="mini-ico">${ICONS.bolt}</span>Profit <strong data-role="mult">1.00x</strong></span>
             <span class="mini-pill mini-held" data-role="held-pill" hidden></span>
           </div>
         </div>
@@ -151,7 +159,7 @@ export class CafeHud {
               <strong data-role="guests">0/7</strong>
             </div>
           </div>
-          <div class="pill-badge pill-stat pill-orders">
+          <div class="pill-badge pill-stat pill-orders" data-role="orders-pill">
             <span class="pill-icon">${ICONS.orders}</span>
             <div class="pill-stat-copy">
               <small>Orders</small>
@@ -205,11 +213,14 @@ export class CafeHud {
     this.dayClockEl = this.req('[data-role="day-clock"]');
     this.levelEl = this.req('[data-role="level"]');
     this.xpFillEl = this.req('[data-role="xp-fill"]');
+    this.xpPillEl = this.req('[data-role="xp-pill"]');
     this.cashEl = this.req('[data-role="cash"]');
+    this.cashPillEl = this.req('[data-role="cash-pill"]');
     this.popEl = this.req('[data-role="pop"]');
     this.multEl = this.req('[data-role="mult"]');
     this.guestsEl = this.req('[data-role="guests"]');
     this.queueEl = this.req('[data-role="queue"]');
+    this.ordersPillEl = this.req('[data-role="orders-pill"]');
     this.heldEl = this.req('[data-role="held-pill"]');
     this.stockWarnEl = this.req('[data-role="stock-warn"]');
     this.ticketsEl = this.req('[data-role="tickets"]');
@@ -240,6 +251,13 @@ export class CafeHud {
     return el;
   }
 
+  private triggerPop(el: HTMLElement): void {
+    el.classList.remove('is-pop');
+    // Force reflow only on discrete state transitions (never per-frame)
+    void el.offsetWidth;
+    el.classList.add('is-pop');
+  }
+
   public update(snapshot: CafeHudSnapshot): void {
     const visible = snapshot.phase === 'playing';
     if (visible !== this.lastVisible) {
@@ -266,8 +284,10 @@ export class CafeHud {
     }
 
     if (snapshot.level !== this.lastLevel) {
+      const leveledUp = this.lastLevel > 0 && snapshot.level > this.lastLevel;
       this.lastLevel = snapshot.level;
       this.levelEl.textContent = `Lv. ${snapshot.level}`;
+      if (leveledUp) this.triggerPop(this.xpPillEl);
     }
 
     const xpPct =
@@ -278,8 +298,10 @@ export class CafeHud {
     }
 
     if (snapshot.cash !== this.lastCash) {
+      const gained = this.lastCash >= 0 && snapshot.cash !== this.lastCash;
       this.lastCash = snapshot.cash;
       this.cashEl.textContent = `$${snapshot.cash}`;
+      if (gained) this.triggerPop(this.cashPillEl);
     }
 
     if (snapshot.popularity !== this.lastPop) {
@@ -301,8 +323,10 @@ export class CafeHud {
 
     const queueCount = snapshot.activeTickets.length;
     if (queueCount !== this.lastQueue) {
+      const changed = this.lastQueue >= 0 && queueCount > this.lastQueue;
       this.lastQueue = queueCount;
       this.queueEl.textContent = String(queueCount);
+      if (changed) this.triggerPop(this.ordersPillEl);
     }
 
     const heldLabel = formatHeldText(snapshot);
@@ -313,6 +337,7 @@ export class CafeHud {
         this.heldEl.hidden = false;
         this.heldEl.textContent = `Holding · ${heldLabel}`;
         this.heldEl.classList.toggle('is-burnt', snapshot.heldItem === 'burnt_item');
+        this.triggerPop(this.heldEl);
       } else {
         this.heldEl.hidden = true;
       }
@@ -342,10 +367,17 @@ export class CafeHud {
       this.lastTicketsKey = tKey;
       if (visibleTickets.length === 0) {
         this.ticketsEl.hidden = true;
+        this.seenTicketIds.clear();
       } else {
         this.ticketsEl.hidden = false;
+        const activeIds = new Set(visibleTickets.map((t) => t.id));
+        for (const id of this.seenTicketIds) {
+          if (!activeIds.has(id)) this.seenTicketIds.delete(id);
+        }
         this.ticketsEl.innerHTML = visibleTickets
           .map((t) => {
+            const isNew = !this.seenTicketIds.has(t.id);
+            this.seenTicketIds.add(t.id);
             const pct = Math.max(0, Math.min(100, Math.round((t.patience / t.maxPatience) * 100)));
             const tone = pct > 52 ? 'ok' : pct > 25 ? 'mid' : 'low';
             const shortItem =
@@ -357,7 +389,7 @@ export class CafeHud {
                     ? 'Crispy Fries'
                     : t.drinkName;
             return `
-              <div class="order-card tone-${tone}">
+              <div class="order-card tone-${tone}${isNew ? ' is-new' : ''}">
                 <span class="order-seat">#${t.seatNumber}</span>
                 <span class="order-icon">${getOrderIcon(t.orderType)}</span>
                 <div class="order-body">
@@ -393,6 +425,7 @@ export class CafeHud {
         this.toastEl.hidden = false;
         this.toastTextEl.textContent = snapshot.toast.text;
         this.toastEl.dataset.tone = snapshot.toast.tone;
+        this.triggerPop(this.toastEl);
       } else {
         this.toastEl.hidden = true;
       }

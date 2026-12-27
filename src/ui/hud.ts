@@ -64,30 +64,8 @@ const SVG_ICONS: Record<HudOrderKind | 'coin' | 'clock' | 'star' | 'seat' | 'ord
   drink: `<svg viewBox="0 0 24 24" fill="none"><path d="M7 7h10l-1.3 12H8.3L7 7z" fill="#7DD3FC" stroke="#170C07" stroke-width="2" stroke-linejoin="round"/><path d="M12 7l2.5-4" stroke="#170C07" stroke-width="2" stroke-linecap="round"/></svg>`,
 };
 
-const DEFAULT_SNAPSHOT: HudSnapshot = {
-  cafeName: 'my cafe',
-  floorLabel: 'F1',
-  dayLabel: 'Day 01',
-  clockLabel: '09:00 AM',
-  level: 1,
-  xpRatio: 0,
-  cash: 0,
-  seatsUsed: 0,
-  seatsTotal: 0,
-  activeOrders: 0,
-  popularity: 0,
-  multiplierLabel: '1.00x',
-  heldItemLabel: null,
-  heldBurnt: false,
-  lowStockWarning: false,
-  orders: [],
-  prompt: null,
-  toast: null,
-};
-
 export class CafeHud {
   private readonly root: HTMLElement;
-  private state: HudSnapshot = { ...DEFAULT_SNAPSHOT };
   private lastKey = '';
   private lastToastText = '';
 
@@ -309,18 +287,7 @@ export class CafeHud {
     this.questBannerEl.hidden = false;
   }
 
-  update(patch: Partial<HudSnapshot>): void {
-    this.state = {
-      ...this.state,
-      ...patch,
-      orders: patch.orders ?? this.state.orders,
-    };
-    this.render(this.state);
-  }
-
   render(snap: HudSnapshot): void {
-    this.state = snap;
-
     const patienceBuckets = snap.orders
       .map((o) => `${o.id}:${Math.round(o.patienceRatio * 10)}:${o.isNew ? 1 : 0}`)
       .join('|');

@@ -1671,3 +1671,113 @@ kbd {
   -webkit-box-orient: vertical;
   line-height: 1.15;
 }
+/* === Burger-Sim Inspired Glossy HUD & Office PC Theme (Original Assets) === */
+:root {
+  --sim-navy-top: #2c4a7e;
+  --sim-navy-bot: #152442;
+  --sim-blue-top: #3b82f6;
+  --sim-blue-bot: #1d4ed8;
+  --sim-green-top: #4ade80;
+  --sim-green-bot: #15803d;
+  --sim-gold-top: #fde047;
+  --sim-gold-bot: #d97706;
+  --sim-ink: #0b1324;
+}
+
+/* Top-left & top-right simulator bar polish */
+.hud-top .pill-badge,
+.hud-top .game-btn {
+  border-radius: 14px;
+  border: 2.5px solid var(--sim-ink);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.35),
+    0 3px 0 var(--sim-ink);
+}
+
+.hud-top .pill-cash {
+  background: linear-gradient(180deg, #86efac 0%, #16a34a 100%);
+  color: #052e16;
+}
+
+.hud-top .pill-xp {
+  background: linear-gradient(180deg, var(--sim-blue-top) 0%, var(--sim-blue-bot) 100%);
+  color: #ffffff;
+}
+
+/* Right-side Task / Objective Banner (matches reference callout card) */
+.sim-quest-banner {
+  position: fixed;
+  top: 118px;
+  right: 14px;
+  z-index: 18;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(330px, 42vw);
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 3px solid var(--sim-ink);
+  background: linear-gradient(180deg, var(--sim-blue-top) 0%, var(--sim-navy-bot) 100%);
+  color: #ffffff;
+  box-shadow: 0 5px 0 var(--sim-ink), 0 14px 26px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.sim-quest-banner strong {
+  display: block;
+  font-size: 13px;
+  line-height: 1.25;
+  text-shadow: 0 2px 0 var(--sim-ink);
+}
+
+.sim-quest-banner .sim-highlight {
+  color: #4ade80;
+}
+
+.sim-quest-avatar {
+  width: 54px;
+  height: 54px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  border: 2px solid #93c5fd;
+  background: linear-gradient(180deg, #dbeafe, #60a5fa);
+  display: grid;
+  place-items: center;
+  font-weight: 900;
+  color: var(--sim-ink);
+}
+
+/* Office PC / Register Modal: chunky navy frame + glossy Ok/Undo buttons */
+.pc-window {
+  background: linear-gradient(180deg, #1e335c 0%, #0f1b33 100%);
+  border: 3px solid var(--sim-ink);
+  border-radius: 18px;
+}
+
+.pc-header {
+  background: linear-gradient(180deg, #2b4c85 0%, #17294a 100%);
+  border-bottom: 2px solid var(--sim-ink);
+}
+
+.pc-action-btn.is-ok {
+  background: linear-gradient(180deg, var(--sim-green-top) 0%, var(--sim-green-bot) 100%);
+  color: #052e16;
+  border: 2px solid var(--sim-ink);
+  box-shadow: 0 3px 0 var(--sim-ink);
+}
+
+.pc-action-btn.is-undo {
+  background: linear-gradient(180deg, #60a5fa 0%, #1d4ed8 100%);
+  color: #ffffff;
+  border: 2px solid var(--sim-ink);
+  box-shadow: 0 3px 0 var(--sim-ink);
+}
+
+/* Keep mobile touch pads OFF during PC/Poki phase; enable later via body.enable-mobile-controls */
+.mobile-controls {
+  display: none !important;
+}
+
+body.enable-mobile-controls .mobile-controls {
+  display: flex !important;
+}

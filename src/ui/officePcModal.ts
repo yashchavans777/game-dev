@@ -12,7 +12,7 @@ import type {
   OfficeWorkerTier,
 } from '../game/types.ts';
 
-type TabKey = 'inventory' | 'cafeStaff' | 'officeStaff';
+type TabKey = 'inventory' | 'cafeStaff' | 'officeStaff' | 'overview';
 
 export interface OfficePcModalCallbacks {
   onClose: () => void;
@@ -24,19 +24,82 @@ export interface OfficePcModalCallbacks {
   onDismissOfficeWorker: (workerId: string) => void;
 }
 
+const INVENTORY_KEYS: readonly InventoryKey[] = [
+  'cups',
+  'coffeePowder',
+  'milk',
+  'sugar',
+  'rawFries',
+  'rawPatties',
+  'buns',
+  'coffeeMachines',
+];
+
+const OFFICE_TIERS: readonly OfficeWorkerTier[] = ['analyst', 'strategist', 'operations', 'vp'];
+
+const PC_ICONS = {
+  monitor: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2.5" y="4" width="19" height="12.5" rx="2.5" fill="#7DD3FC" stroke="#0B1324" stroke-width="2.2"/><path d="M8.5 20.5h7M12 16.5v4" stroke="#FFFDF7" stroke-width="2.2" stroke-linecap="round"/><path d="M6.5 8.5h5M6.5 12h8" stroke="#0B1324" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  cash: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="3" fill="#DCFCE7" stroke="#0B1324" stroke-width="2.1"/><circle cx="12" cy="12" r="3.4" fill="#4ADE80" stroke="#0B1324" stroke-width="1.8"/></svg>`,
+  advisor: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" fill="#FEF08A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><circle cx="18.5" cy="18.5" r="2.2" fill="#C4B5FD" stroke="#0B1324" stroke-width="1.6"/></svg>`,
+  supplies: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 8l8-4 8 4v8l-8 4-8-4V8z" fill="#86EFAC" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M4 8l8 4 8-4M12 12v8" stroke="#0B1324" stroke-width="1.9" stroke-linejoin="round"/></svg>`,
+  staff: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="#FDE68A" stroke="#0B1324" stroke-width="2"/><path d="M5 19.5c0-3.4 3.1-5.8 7-5.8s7 2.4 7 5.8" fill="#7DD3FC" stroke="#0B1324" stroke-width="2" stroke-linecap="round"/></svg>`,
+  office: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2.5" fill="#FDE047" stroke="#0B1324" stroke-width="2"/><path d="M8.5 8V6a2 2 0 012-2h3a2 2 0 012 2v2M3 13h18" stroke="#0B1324" stroke-width="2"/></svg>`,
+  desk: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="9" width="18" height="4" rx="1.2" fill="#F59E0B" stroke="#0B1324" stroke-width="2"/><path d="M5.5 13v7M18.5 13v7M14 5h4v4h-4z" fill="#BAE6FD" stroke="#0B1324" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  chart: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="12" width="4" height="8" rx="1" fill="#A78BFA" stroke="#0B1324" stroke-width="1.8"/><rect x="10" y="8" width="4" height="12" rx="1" fill="#38BDF8" stroke="#0B1324" stroke-width="1.8"/><rect x="16.5" y="4" width="4" height="16" rx="1" fill="#4ADE80" stroke="#0B1324" stroke-width="1.8"/></svg>`,
+} as const;
+
+const INVENTORY_ICONS: Record<InventoryKey, string> = {
+  cups: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M10 11h16l-2 19H12L10 11z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2.4" stroke-linejoin="round"/><rect x="8.5" y="7" width="19" height="4.5" rx="2" fill="#F59E0B" stroke="#0B1324" stroke-width="2.2"/><path d="M11.3 17h13.4l-.8 7H12.1l-.8-7z" fill="#92400E" stroke="#0B1324" stroke-width="1.8"/></svg>`,
+  coffeePowder: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="8" y="6" width="20" height="24" rx="5" fill="#92400E" stroke="#0B1324" stroke-width="2.4"/><rect x="11" y="13" width="14" height="9" rx="2.5" fill="#FEF3C7" stroke="#0B1324" stroke-width="1.8"/><ellipse cx="18" cy="17.5" rx="3.4" ry="2.2" fill="#451A03"/><path d="M14.5 17.5c2-1 5 1 7 0" stroke="#FEF3C7" stroke-width="1.2"/></svg>`,
+  milk: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M12 6h12l2 6v17a2 2 0 01-2 2H12a2 2 0 01-2-2V12l2-6z" fill="#F0F9FF" stroke="#0B1324" stroke-width="2.4" stroke-linejoin="round"/><path d="M10 13h16v8H10z" fill="#38BDF8" stroke="#0B1324" stroke-width="1.8"/><path d="M14 6l-1 6M22 6l1 6" stroke="#0B1324" stroke-width="1.8"/></svg>`,
+  sugar: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="7" y="12" width="13" height="13" rx="3" fill="#FFFDF7" stroke="#0B1324" stroke-width="2.2"/><rect x="16" y="16" width="13" height="13" rx="3" fill="#FEF08A" stroke="#0B1324" stroke-width="2.2"/><path d="M15 7l1.2 2.5L19 10l-2 1.8.5 2.7-2.5-1.3-2.5 1.3.5-2.7L11 10l2.8-.5L15 7z" fill="#F59E0B" stroke="#0B1324" stroke-width="1.4"/></svg>`,
+  rawFries: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M11 17l-1.2-9M15.5 17V6M20.5 17V7M25 17l1.2-8.5" stroke="#FACC15" stroke-width="4" stroke-linecap="round"/><path d="M11 17l-1.2-9M15.5 17V6M20.5 17V7M25 17l1.2-8.5" stroke="#0B1324" stroke-width="1.2" stroke-linecap="round"/><path d="M8 16h20l-2.6 14H10.6L8 16z" fill="#EF4444" stroke="#0B1324" stroke-width="2.4" stroke-linejoin="round"/></svg>`,
+  rawPatties: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><ellipse cx="18" cy="22" rx="11.5" ry="6" fill="#9A3412" stroke="#0B1324" stroke-width="2.4"/><ellipse cx="18" cy="18" rx="11.5" ry="5.5" fill="#F472B6" stroke="#0B1324" stroke-width="2.2"/><circle cx="14" cy="17.5" r="1.1" fill="#FFF1F2"/><circle cx="20" cy="19" r="1.2" fill="#FFF1F2"/><circle cx="22.5" cy="16.5" r="1" fill="#FFF1F2"/></svg>`,
+  buns: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M6.5 21a11.5 10 0 0123 0H6.5z" fill="#F59E0B" stroke="#0B1324" stroke-width="2.4" stroke-linejoin="round"/><rect x="6.5" y="21.5" width="23" height="5" rx="2.5" fill="#FDE68A" stroke="#0B1324" stroke-width="2.2"/><ellipse cx="13.5" cy="15" rx="1.4" ry="0.9" fill="#FFFDF7"/><ellipse cx="18.5" cy="13.5" rx="1.4" ry="0.9" fill="#FFFDF7"/><ellipse cx="23" cy="16" rx="1.4" ry="0.9" fill="#FFFDF7"/></svg>`,
+  coffeeMachines: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="6" y="7" width="24" height="10" rx="2.5" fill="#64748B" stroke="#0B1324" stroke-width="2.4"/><rect x="9" y="17" width="18" height="10" fill="#CBD5E1" stroke="#0B1324" stroke-width="2"/><rect x="5" y="26" width="26" height="5" rx="2" fill="#334155" stroke="#0B1324" stroke-width="2.2"/><circle cx="23.5" cy="12" r="2.2" fill="#4ADE80" stroke="#0B1324" stroke-width="1.5"/><path d="M13 17v4M18 17v4" stroke="#0B1324" stroke-width="2.2" stroke-linecap="round"/><rect x="12" y="22" width="10" height="4" rx="1.2" fill="#FFFDF7" stroke="#0B1324" stroke-width="1.6"/></svg>`,
+};
+
+const CAFE_STAFF_ICONS: Record<CafeStaffRole, string> = {
+  orderManager: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="7" y="23" width="22" height="10" rx="5" fill="#0F766E" stroke="#0B1324" stroke-width="2.2"/><circle cx="18" cy="13.5" r="6" fill="#FDE68A" stroke="#0B1324" stroke-width="2.2"/><rect x="20" y="18" width="9" height="11" rx="2" fill="#FFFDF7" stroke="#0B1324" stroke-width="1.8"/><path d="M22.5 21.5h4M22.5 24.5h3" stroke="#0F766E" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  cook: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="7" y="23" width="22" height="10" rx="5" fill="#D97706" stroke="#0B1324" stroke-width="2.2"/><circle cx="18" cy="16" r="5.5" fill="#FDE68A" stroke="#0B1324" stroke-width="2.2"/><path d="M11 11.5c0-2.6 2.1-4 4-4 .8-1.6 1.9-2.2 3-2.2s2.2.6 3 2.2c1.9 0 4 1.4 4 4 0 1-.5 1.8-1.4 2.2H12.4c-.9-.4-1.4-1.2-1.4-2.2z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2"/></svg>`,
+  waiter: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="7" y="23" width="22" height="10" rx="5" fill="#2563EB" stroke="#0B1324" stroke-width="2.2"/><circle cx="18" cy="13.5" r="6" fill="#FDE68A" stroke="#0B1324" stroke-width="2.2"/><path d="M14 23l4 3 4-3" fill="#FFFDF7" stroke="#0B1324" stroke-width="1.6"/><path d="M20 21h10" stroke="#0B1324" stroke-width="2.4" stroke-linecap="round"/><path d="M22 21a3.2 3.2 0 016.4 0" fill="#E2E8F0" stroke="#0B1324" stroke-width="1.6"/></svg>`,
+  cleaner: `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><rect x="7" y="23" width="22" height="10" rx="5" fill="#059669" stroke="#0B1324" stroke-width="2.2"/><circle cx="18" cy="13.5" r="6" fill="#FDE68A" stroke="#0B1324" stroke-width="2.2"/><path d="M27 7l-3 19" stroke="#78350F" stroke-width="2.6" stroke-linecap="round"/><path d="M20.5 26h7.5l1.5 5h-10.5l1.5-5z" fill="#38BDF8" stroke="#0B1324" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
+};
+
+function makeOfficeWorkerIcon(suitHex: number, accentHex: number): string {
+  const suit = `#${suitHex.toString(16).padStart(6, '0')}`;
+  const accent = `#${accentHex.toString(16).padStart(6, '0')}`;
+  return `<svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
+    <rect x="6" y="22.5" width="24" height="10.5" rx="5.2" fill="${suit}" stroke="#0B1324" stroke-width="2.2"/>
+    <path d="M14 23l4 7 4-7" fill="#FFFDF7" stroke="#0B1324" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M18 24l1.8 4.8L18 31l-1.8-2.2L18 24z" fill="${accent}" stroke="#0B1324" stroke-width="1.3"/>
+    <circle cx="18" cy="13.5" r="6.2" fill="#F6C8A0" stroke="#0B1324" stroke-width="2.2"/>
+    <path d="M12 12c1.2-3.8 10.8-3.8 12 0" fill="#1E293B" stroke="#0B1324" stroke-width="1.8" stroke-linejoin="round"/>
+  </svg>`;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 export class OfficePcModal {
   private readonly backdrop: HTMLElement;
   private readonly bodyEl: HTMLElement;
   private readonly cashEl: HTMLElement;
-  private readonly popEl: HTMLElement;
-  private readonly multEl: HTMLElement;
-  private readonly servedEl: HTMLElement;
-  private readonly cleanEl: HTMLElement;
+  private readonly advisorBadgeEl: HTMLButtonElement;
+  private readonly advisorBadgeTextEl: HTMLElement;
+  private readonly insightBannerEl: HTMLElement;
   private readonly insightHeadEl: HTMLElement;
   private readonly insightTipEl: HTMLElement;
   private readonly tabButtons = new Map<TabKey, HTMLButtonElement>();
   private activeTab: TabKey = 'inventory';
   private lastData: OfficePcTabData | null = null;
+  private lastInsight: BusinessInsight | null = null;
   private lastBodyKey = '';
   private readonly callbacks: OfficePcModalCallbacks;
 
@@ -49,37 +112,68 @@ export class OfficePcModal {
 
     this.backdrop.innerHTML = `
       <section class="pc-window" role="dialog" aria-modal="true" aria-label="Office PC Management Console">
-        <header class="pc-header">
-          <div class="pc-brand">
-            <span class="pc-dot"></span>
-            <div>
-              <strong>Manager's Office PC</strong>
-              <small>Café OS v1.0 • Floor 2 HQ</small>
+        <div class="pc-screen">
+          <header class="pc-header">
+            <div class="pc-header-left">
+              <div class="pc-brand">
+                <span class="pc-monitor-ico">${PC_ICONS.monitor}</span>
+                <div class="pc-title-copy">
+                  <strong>OFFICE PC</strong>
+                  <small>Floor 2 HQ · Café OS</small>
+                </div>
+              </div>
+              <div class="pc-cash-pill" aria-label="Current cash balance">
+                <span class="pc-cash-ico">${PC_ICONS.cash}</span>
+                <span data-role="pc-cash">$0</span>
+              </div>
+            </div>
+
+            <div class="pc-header-right">
+              <button type="button" class="pc-advisor-badge" data-role="advisor-badge" title="View Advisor & Overview">
+                <span class="pc-badge-ico">${PC_ICONS.advisor}</span>
+                <span data-role="advisor-badge-text">Advisor Ready</span>
+              </button>
+              <button type="button" class="pc-close" data-role="close-btn" aria-label="Close Office PC">
+                <span aria-hidden="true">X</span>
+                <small>ESC</small>
+              </button>
+            </div>
+          </header>
+
+          <div class="pc-insight" data-role="insight-banner" hidden>
+            <span class="pc-insight-ico">${PC_ICONS.advisor}</span>
+            <div class="pc-insight-copy">
+              <strong data-role="insight-head">Business Advisor</strong>
+              <span data-role="insight-tip"></span>
             </div>
           </div>
-          <button type="button" class="pc-close" data-role="close-btn" aria-label="Close Office PC">Close (Esc)</button>
-        </header>
 
-        <div class="pc-kpis">
-          <div class="pc-kpi"><span class="kpi-label">Cash</span><strong data-role="pc-cash">$0</strong></div>
-          <div class="pc-kpi"><span class="kpi-label">Popularity</span><strong data-role="pc-pop">0</strong></div>
-          <div class="pc-kpi"><span class="kpi-label">Profit Mult</span><strong data-role="pc-mult">1.00x</strong></div>
-          <div class="pc-kpi"><span class="kpi-label">Served</span><strong data-role="pc-served">0</strong></div>
-          <div class="pc-kpi"><span class="kpi-label">Cleanliness</span><strong data-role="pc-clean">100%</strong></div>
+          <nav class="pc-tabs" aria-label="Office PC sections">
+            <button type="button" class="pc-tab tab-supplies is-active" data-tab="inventory">
+              <span class="tab-ico">${PC_ICONS.supplies}</span>
+              <span>Supplies</span>
+            </button>
+            <button type="button" class="pc-tab tab-staff" data-tab="cafeStaff">
+              <span class="tab-ico">${PC_ICONS.staff}</span>
+              <span>Café Staff</span>
+            </button>
+            <button type="button" class="pc-tab tab-office" data-tab="officeStaff">
+              <span class="tab-ico">${PC_ICONS.office}</span>
+              <span>Upstairs Office</span>
+            </button>
+            <button type="button" class="pc-tab tab-overview" data-tab="overview">
+              <span class="tab-ico">${PC_ICONS.chart}</span>
+              <span>Advisor / Overview</span>
+            </button>
+          </nav>
+
+          <div class="pc-body" data-role="pc-body"></div>
         </div>
 
-        <div class="pc-insight">
-          <strong data-role="insight-head">Startup Telemetry</strong>
-          <span data-role="insight-tip">Loading café advisor summary...</span>
+        <div class="pc-monitor-chin" aria-hidden="true">
+          <span class="pc-chin-bar"></span>
+          <span class="pc-power-led"></span>
         </div>
-
-        <nav class="pc-tabs">
-          <button type="button" class="pc-tab is-active" data-tab="inventory">Inventory &amp; Ordering</button>
-          <button type="button" class="pc-tab" data-tab="cafeStaff">Café Staffing</button>
-          <button type="button" class="pc-tab" data-tab="officeStaff">Office Staffing (MBA)</button>
-        </nav>
-
-        <div class="pc-body" data-role="pc-body"></div>
       </section>
     `;
 
@@ -87,10 +181,9 @@ export class OfficePcModal {
 
     this.bodyEl = this.req('[data-role="pc-body"]');
     this.cashEl = this.req('[data-role="pc-cash"]');
-    this.popEl = this.req('[data-role="pc-pop"]');
-    this.multEl = this.req('[data-role="pc-mult"]');
-    this.servedEl = this.req('[data-role="pc-served"]');
-    this.cleanEl = this.req('[data-role="pc-clean"]');
+    this.advisorBadgeEl = this.reqBtn('[data-role="advisor-badge"]');
+    this.advisorBadgeTextEl = this.req('[data-role="advisor-badge-text"]');
+    this.insightBannerEl = this.req('[data-role="insight-banner"]');
     this.insightHeadEl = this.req('[data-role="insight-head"]');
     this.insightTipEl = this.req('[data-role="insight-tip"]');
 
@@ -99,20 +192,16 @@ export class OfficePcModal {
       if (e.target === this.backdrop) callbacks.onClose();
     });
 
-    const tabs: TabKey[] = ['inventory', 'cafeStaff', 'officeStaff'];
+    this.advisorBadgeEl.addEventListener('click', () => {
+      this.selectTab('overview');
+    });
+
+    const tabs: TabKey[] = ['inventory', 'cafeStaff', 'officeStaff', 'overview'];
     for (const tab of tabs) {
       const btn = this.backdrop.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`);
       if (!btn) continue;
       this.tabButtons.set(tab, btn);
-      btn.addEventListener('click', () => {
-        this.activeTab = tab;
-        this.lastBodyKey = '';
-        this.syncTabButtons();
-        if (this.lastData) {
-          this.lastBodyKey = this.computeBodyKey(this.lastData);
-          this.renderBody(this.lastData);
-        }
-      });
+      btn.addEventListener('click', () => this.selectTab(tab));
     }
 
     this.bodyEl.addEventListener('click', this.handleBodyClick);
@@ -122,6 +211,23 @@ export class OfficePcModal {
     const el = this.backdrop.querySelector<HTMLElement>(selector);
     if (!el) throw new Error(`Missing OfficePC element: ${selector}`);
     return el;
+  }
+
+  private reqBtn(selector: string): HTMLButtonElement {
+    const el = this.backdrop.querySelector<HTMLButtonElement>(selector);
+    if (!el) throw new Error(`Missing OfficePC button: ${selector}`);
+    return el;
+  }
+
+  private selectTab(tab: TabKey): void {
+    if (this.activeTab === tab && this.lastBodyKey !== '') return;
+    this.activeTab = tab;
+    this.lastBodyKey = '';
+    this.syncTabButtons();
+    if (this.lastData) {
+      this.lastBodyKey = this.computeBodyKey(this.lastData);
+      this.renderBody(this.lastData);
+    }
   }
 
   public isOpen(): boolean {
@@ -141,44 +247,56 @@ export class OfficePcModal {
   }
 
   public setInsight(insight: BusinessInsight): void {
+    this.lastInsight = insight;
     this.insightHeadEl.textContent = insight.headline;
     this.insightTipEl.textContent = insight.tip;
+    this.insightBannerEl.hidden = false;
+    this.advisorBadgeTextEl.textContent = insight.headline;
+    this.advisorBadgeEl.classList.add('has-tip');
+
+    if (!this.backdrop.hidden && this.activeTab === 'overview' && this.lastData) {
+      this.lastBodyKey = this.computeBodyKey(this.lastData);
+      this.renderBody(this.lastData);
+    }
   }
 
   private computeBodyKey(data: OfficePcTabData): string {
     if (this.activeTab === 'inventory') {
-      const keys: InventoryKey[] = [
-        'cups',
-        'coffeePowder',
-        'milk',
-        'sugar',
-        'rawFries',
-        'rawPatties',
-        'buns',
-        'coffeeMachines',
-      ];
-      return `inv:${keys.map((k) => `${data.inventory[k]}:${data.cash >= INVENTORY_CATALOG[k].cost ? 1 : 0}`).join('|')}`;
+      return `inv:${INVENTORY_KEYS.map((k) => `${data.inventory[k]}:${data.cash >= INVENTORY_CATALOG[k].cost ? 1 : 0}`).join('|')}`;
     }
     if (this.activeTab === 'cafeStaff') {
       return `cafe:${data.cafeStaff.map((s) => `${s.id}:${s.hired ? 1 : 0}:${s.active ? 1 : 0}:${data.cash >= s.hireCost ? 1 : 0}`).join('|')}`;
     }
-    const nextSpot = OFFICE_DESK_SPOTS[data.unlockedDesks];
-    const tiers: OfficeWorkerTier[] = ['analyst', 'strategist', 'operations', 'vp'];
+    if (this.activeTab === 'officeStaff') {
+      const nextSpot = OFFICE_DESK_SPOTS[data.unlockedDesks];
+      return [
+        `off:${data.unlockedDesks}`,
+        nextSpot ? (data.cash >= nextSpot.unlockCost ? 'u1' : 'u0') : 'uM',
+        data.officeWorkers.map((w) => `${w.id}@${w.deskIndex}`).join(','),
+        OFFICE_TIERS.map((t) => (data.cash >= OFFICE_WORKER_CATALOG[t].hireCost ? 1 : 0)).join(''),
+      ].join('|');
+    }
+    const activeCafeStaff = data.cafeStaff.filter((s) => s.hired && s.active).length;
+    const hiredCafeStaff = data.cafeStaff.filter((s) => s.hired).length;
     return [
-      `off:${data.unlockedDesks}`,
-      nextSpot ? (data.cash >= nextSpot.unlockCost ? 'u1' : 'u0') : 'uM',
-      data.officeWorkers.map((w) => `${w.id}@${w.deskIndex}`).join(','),
-      tiers.map((t) => (data.cash >= OFFICE_WORKER_CATALOG[t].hireCost ? 1 : 0)).join(''),
+      `ov:${data.cash}`,
+      data.popularity,
+      data.profitMultiplier.toFixed(2),
+      activeCafeStaff,
+      hiredCafeStaff,
+      data.officeWorkers.length,
+      data.unlockedDesks,
+      data.totalRevenue,
+      data.totalServed,
+      data.cleanliness,
+      this.lastInsight?.headline ?? '',
+      this.lastInsight?.tip ?? '',
     ].join('|');
   }
 
   public update(data: OfficePcTabData): void {
     this.lastData = data;
-    this.cashEl.textContent = `$${data.cash}`;
-    this.popEl.textContent = String(data.popularity);
-    this.multEl.textContent = `${data.profitMultiplier.toFixed(2)}x`;
-    this.servedEl.textContent = String(data.totalServed);
-    this.cleanEl.textContent = `${data.cleanliness}%`;
+    this.cashEl.textContent = `$${data.cash.toLocaleString()}`;
     if (!this.backdrop.hidden) {
       const nextKey = this.computeBodyKey(data);
       if (nextKey !== this.lastBodyKey) {
@@ -190,7 +308,9 @@ export class OfficePcModal {
 
   private syncTabButtons(): void {
     for (const [key, btn] of this.tabButtons.entries()) {
-      btn.classList.toggle('is-active', key === this.activeTab);
+      const active = key === this.activeTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
   }
 
@@ -198,7 +318,7 @@ export class OfficePcModal {
     const target = e.target;
     if (!(target instanceof HTMLElement)) return;
     const btn = target.closest<HTMLButtonElement>('button[data-action]');
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
 
     const action = btn.dataset.action;
     const id = btn.dataset.id ?? '';
@@ -219,47 +339,51 @@ export class OfficePcModal {
 
   private renderBody(data: OfficePcTabData): void {
     if (this.activeTab === 'inventory') {
-      const keys: InventoryKey[] = [
-        'cups',
-        'coffeePowder',
-        'milk',
-        'sugar',
-        'rawFries',
-        'rawPatties',
-        'buns',
-        'coffeeMachines',
-      ];
       this.bodyEl.innerHTML = `
-        <div class="pc-grid">
-          ${keys
-            .map((key) => {
-              const def = INVENTORY_CATALOG[key];
-              const count = data.inventory[key];
-              const pct = Math.min(100, Math.round((count / def.maxCount) * 100));
-              const isMax = count >= def.maxCount;
-              const isLow = def.lowThreshold > 0 && count <= def.lowThreshold;
-              const canAfford = data.cash >= def.cost;
-              return `
-                <article class="pc-card ${isLow ? 'is-low' : ''}">
-                  <div class="pc-card-top">
-                    <strong>${def.label}</strong>
-                    <span class="stock-pill">${count}/${def.maxCount} ${def.unit}</span>
+        <div class="pc-grid is-supplies">
+          ${INVENTORY_KEYS.map((key) => {
+            const def = INVENTORY_CATALOG[key];
+            const count = data.inventory[key];
+            const pct = Math.min(100, Math.round((count / def.maxCount) * 100));
+            const isMax = count >= def.maxCount;
+            const isLow = def.lowThreshold > 0 && count <= def.lowThreshold;
+            const canAfford = data.cash >= def.cost;
+            const btnLabel = isMax
+              ? key === 'coffeeMachines'
+                ? 'Max Installed'
+                : 'Max Stock'
+              : canAfford
+                ? `Buy +${def.packSize} · $${def.cost.toLocaleString()}`
+                : `Need $${def.cost.toLocaleString()}`;
+            return `
+              <article class="pc-card ${isLow ? 'is-low' : ''}">
+                <div class="pc-card-head">
+                  <span class="pc-item-ico">${INVENTORY_ICONS[key]}</span>
+                  <div class="pc-card-titles">
+                    <strong>${escapeHtml(def.label)}</strong>
+                    <div class="pc-badge-row">
+                      <span class="stock-pill">${count}/${def.maxCount} ${escapeHtml(def.unit)}</span>
+                      ${isLow ? '<span class="stock-pill pill-low">Low Stock</span>' : ''}
+                    </div>
                   </div>
-                  <p class="pc-desc">${def.description}</p>
-                  <div class="pc-bar"><span style="width:${pct}%"></span></div>
+                </div>
+                <p class="pc-desc">${escapeHtml(def.description)}</p>
+                <div class="pc-bar ${isLow ? 'is-low' : ''}"><span style="width:${pct}%"></span></div>
+                <div class="pc-card-footer">
+                  <span class="pc-price-tag">$${def.cost.toLocaleString()}</span>
                   <button
                     type="button"
-                    class="pc-action-btn"
+                    class="pc-action-btn ${!isMax && canAfford ? 'is-ok' : ''}"
                     data-action="buy"
                     data-id="${key}"
                     ${isMax || !canAfford ? 'disabled' : ''}
                   >
-                    ${isMax ? 'Max Installed' : `Order +${def.packSize} · $${def.cost}`}
+                    ${btnLabel}
                   </button>
-                </article>
-              `;
-            })
-            .join('')}
+                </div>
+              </article>
+            `;
+          }).join('')}
         </div>
       `;
       return;
@@ -267,34 +391,50 @@ export class OfficePcModal {
 
     if (this.activeTab === 'cafeStaff') {
       this.bodyEl.innerHTML = `
-        <div class="pc-grid">
+        <div class="pc-grid is-2col">
           ${data.cafeStaff
             .map((member) => {
               const def = CAFE_STAFF_CATALOG[member.id];
               const canAfford = data.cash >= member.hireCost;
+              const statusBadge = member.hired
+                ? `<span class="stock-pill ${member.active ? 'pill-on' : 'pill-off'}">${member.active ? 'Active' : 'Paused'}</span>`
+                : `<span class="stock-pill pill-price">Hire: $${member.hireCost.toLocaleString()}</span>`;
               return `
-                <article class="pc-card">
-                  <div class="pc-card-top">
-                    <span class="staff-title">
-                      <span class="uniform-dot" style="background:${member.badgeColor}"></span>
-                      <strong>${member.roleLabel}</strong>
-                    </span>
-                    <span class="stock-pill ${member.hired ? (member.active ? 'pill-on' : 'pill-off') : ''}">
-                      ${member.hired ? (member.active ? 'On Duty' : 'On Break') : `$${member.hireCost}`}
-                    </span>
+                <article class="pc-card ${member.hired && member.active ? 'is-active-staff' : ''}">
+                  <div class="pc-card-head">
+                    <span class="pc-item-ico" style="border-color:${member.badgeColor}">${CAFE_STAFF_ICONS[member.id]}</span>
+                    <div class="pc-card-titles">
+                      <strong>${escapeHtml(member.roleLabel)}</strong>
+                      <div class="pc-badge-row">
+                        <span class="stock-pill">${escapeHtml(member.name)}</span>
+                        ${statusBadge}
+                      </div>
+                    </div>
                   </div>
-                  <p class="pc-desc">${member.name} — ${def.summary} ($${member.wagePerMinute}/min payroll)</p>
-                  ${
-                    member.hired
-                      ? `<button type="button" class="pc-action-btn is-toggle" data-action="toggle-cafe" data-id="${member.id}">
-                          ${member.active ? 'Set On Break' : 'Activate Staff'}
-                        </button>`
-                      : `<button type="button" class="pc-action-btn" data-action="hire-cafe" data-id="${member.id}" ${
-                          canAfford ? '' : 'disabled'
-                        }>
-                          Hire ${member.name} · $${member.hireCost}
-                        </button>`
-                  }
+                  <p class="pc-desc">${escapeHtml(def.summary)}</p>
+                  <div class="pc-card-footer">
+                    <span class="pc-wage-tag">$${member.wagePerMinute}/min wage</span>
+                    ${
+                      member.hired
+                        ? `<button
+                            type="button"
+                            class="pc-action-btn ${member.active ? 'is-amber' : 'is-blue'}"
+                            data-action="toggle-cafe"
+                            data-id="${member.id}"
+                          >
+                            ${member.active ? 'Pause Shift' : 'Resume Shift'}
+                          </button>`
+                        : `<button
+                            type="button"
+                            class="pc-action-btn ${canAfford ? 'is-ok' : ''}"
+                            data-action="hire-cafe"
+                            data-id="${member.id}"
+                            ${canAfford ? '' : 'disabled'}
+                          >
+                            ${canAfford ? `Hire · $${member.hireCost.toLocaleString()}` : `Need $${member.hireCost.toLocaleString()}`}
+                          </button>`
+                    }
+                  </div>
                 </article>
               `;
             })
@@ -304,64 +444,156 @@ export class OfficePcModal {
       return;
     }
 
-    // Office Staffing tab
-    const nextSpot = OFFICE_DESK_SPOTS[data.unlockedDesks];
-    const openDesks = Math.max(0, data.unlockedDesks - data.officeWorkers.length);
-    const tiers: OfficeWorkerTier[] = ['analyst', 'strategist', 'operations', 'vp'];
+    if (this.activeTab === 'officeStaff') {
+      const nextSpot = OFFICE_DESK_SPOTS[data.unlockedDesks];
+      const openDesks = Math.max(0, data.unlockedDesks - data.officeWorkers.length);
+      const deskPct = data.maxDesks > 0 ? Math.round((data.unlockedDesks / data.maxDesks) * 100) : 0;
 
-    this.bodyEl.innerHTML = `
-      <div class="desk-banner">
-        <div>
-          <strong>Floor 2 Office Desks: ${data.officeWorkers.length} occupied · ${openDesks} open · ${data.unlockedDesks}/${data.maxDesks} unlocked</strong>
-          <small>Each hired MBA / growth worker takes a desk and boosts Popularity &amp; Profit Multiplier live.</small>
+      this.bodyEl.innerHTML = `
+        <div class="desk-banner">
+          <div class="desk-banner-left">
+            <span class="pc-item-ico is-amber">${PC_ICONS.desk}</span>
+            <div class="desk-banner-copy">
+              <strong>Floor 2 Office Desks: ${data.unlockedDesks}/${data.maxDesks} Unlocked</strong>
+              <small>${data.officeWorkers.length} occupied · ${openDesks} open — every hired worker boosts Popularity &amp; Profit live.</small>
+              <div class="pc-bar is-desk"><span style="width:${deskPct}%"></span></div>
+            </div>
+          </div>
+          ${
+            nextSpot
+              ? `<button
+                  type="button"
+                  class="pc-action-btn ${data.cash >= nextSpot.unlockCost ? 'is-ok' : ''}"
+                  data-action="unlock-desk"
+                  ${data.cash >= nextSpot.unlockCost ? '' : 'disabled'}
+                >
+                  ${
+                    data.cash >= nextSpot.unlockCost
+                      ? `Unlock Desk · $${nextSpot.unlockCost.toLocaleString()}`
+                      : `Need $${nextSpot.unlockCost.toLocaleString()}`
+                  }
+                </button>`
+              : '<span class="stock-pill pill-on">All Desks Unlocked</span>'
+          }
         </div>
+
         ${
-          nextSpot
-            ? `<button type="button" class="pc-action-btn" data-action="unlock-desk" ${
-                data.cash >= nextSpot.unlockCost ? '' : 'disabled'
-              }>Unlock ${nextSpot.label} · $${nextSpot.unlockCost}</button>`
-            : '<span class="stock-pill pill-on">All Desks Unlocked</span>'
+          data.officeWorkers.length > 0
+            ? `<div class="hired-strip">
+                ${data.officeWorkers
+                  .map(
+                    (w) => `
+                    <div class="hired-chip">
+                      <span><strong>${escapeHtml(w.name)}</strong> (Desk ${w.deskIndex + 1}) · +${w.popularityBonus} Pop · +${Math.round(w.profitMultiplierBonus * 100)}%</span>
+                      <button type="button" class="chip-close" data-action="dismiss-office" data-id="${escapeHtml(w.id)}" aria-label="Dismiss ${escapeHtml(w.name)}">Dismiss</button>
+                    </div>
+                  `,
+                  )
+                  .join('')}
+              </div>`
+            : ''
         }
-      </div>
 
-      ${
-        data.officeWorkers.length > 0
-          ? `<div class="hired-strip">
-              ${data.officeWorkers
-                .map(
-                  (w) => `
-                  <div class="hired-chip">
-                    <span><strong>${w.name}</strong> (Desk ${w.deskIndex + 1}) · +${w.popularityBonus} Pop · +${Math.round(w.profitMultiplierBonus * 100)}%</span>
-                    <button type="button" class="chip-close" data-action="dismiss-office" data-id="${w.id}" aria-label="Dismiss ${w.name}">×</button>
-                  </div>
-                `,
-                )
-                .join('')}
-            </div>`
-          : ''
-      }
-
-      <div class="pc-grid">
-        ${tiers
-          .map((tier) => {
+        <div class="pc-grid is-2col">
+          ${OFFICE_TIERS.map((tier) => {
             const def = OFFICE_WORKER_CATALOG[tier];
-            const disabled = openDesks === 0 || data.cash < def.hireCost;
+            const canAfford = data.cash >= def.hireCost;
+            const disabled = openDesks === 0 || !canAfford;
+            const label =
+              openDesks === 0
+                ? 'Unlock Desk First'
+                : canAfford
+                  ? `Hire · $${def.hireCost.toLocaleString()}`
+                  : `Need $${def.hireCost.toLocaleString()}`;
             return `
               <article class="pc-card">
-                <div class="pc-card-top">
-                  <strong>${def.title}</strong>
-                  <span class="stock-pill pill-buff">+${def.popularityBonus} Pop · +${Math.round(def.profitMultiplierBonus * 100)}%</span>
+                <div class="pc-card-head">
+                  <span class="pc-item-ico">${makeOfficeWorkerIcon(def.suitHex, def.accentHex)}</span>
+                  <div class="pc-card-titles">
+                    <strong>${escapeHtml(def.title)}</strong>
+                    <div class="pc-badge-row">
+                      <span class="stock-pill pill-buff">+${def.popularityBonus} Pop</span>
+                      <span class="stock-pill pill-on">+${Math.round(def.profitMultiplierBonus * 100)}% Profit</span>
+                    </div>
+                  </div>
                 </div>
-                <p class="pc-desc">${def.name} — ${def.summary}</p>
-                <button type="button" class="pc-action-btn" data-action="hire-office" data-id="${tier}" ${
-                  disabled ? 'disabled' : ''
-                }>
-                  ${openDesks === 0 ? 'Unlock a Desk First' : `Hire · $${def.hireCost}`}
-                </button>
+                <p class="pc-desc">${escapeHtml(def.name)} — ${escapeHtml(def.summary)}</p>
+                <div class="pc-card-footer">
+                  <span class="pc-price-tag">$${def.hireCost.toLocaleString()}</span>
+                  <button
+                    type="button"
+                    class="pc-action-btn ${!disabled ? 'is-ok' : ''}"
+                    data-action="hire-office"
+                    data-id="${tier}"
+                    ${disabled ? 'disabled' : ''}
+                  >
+                    ${label}
+                  </button>
+                </div>
               </article>
             `;
-          })
-          .join('')}
+          }).join('')}
+        </div>
+      `;
+      return;
+    }
+
+    // Advisor / Overview tab
+    const activeCafeStaff = data.cafeStaff.filter((s) => s.hired && s.active).length;
+    const hiredCafeStaff = data.cafeStaff.filter((s) => s.hired).length;
+    const insightHead = this.lastInsight?.headline ?? 'Café Advisor Online';
+    const insightTip =
+      this.lastInsight?.tip ??
+      'Open the Office PC during your shift to get live recommendations on restocking, hygiene, and growth hires.';
+    const insightSource = this.lastInsight?.source === 'ai' ? 'AI Advisor' : 'Local Telemetry';
+
+    this.bodyEl.innerHTML = `
+      <section class="pc-overview-advisor">
+        <span class="pc-overview-ico">${PC_ICONS.advisor}</span>
+        <div class="pc-overview-copy">
+          <div class="pc-badge-row">
+            <strong>${escapeHtml(insightHead)}</strong>
+            <span class="stock-pill pill-buff">${insightSource}</span>
+          </div>
+          <p>${escapeHtml(insightTip)}</p>
+        </div>
+      </section>
+
+      <div class="pc-stats-grid">
+        <div class="pc-stat-tile is-pop">
+          <span>Popularity</span>
+          <strong>${data.popularity}</strong>
+        </div>
+        <div class="pc-stat-tile is-mult">
+          <span>Profit Multiplier</span>
+          <strong>${data.profitMultiplier.toFixed(2)}x</strong>
+        </div>
+        <div class="pc-stat-tile is-staff">
+          <span>Active Café Staff</span>
+          <strong>${activeCafeStaff}/${data.cafeStaff.length}</strong>
+          <small>${hiredCafeStaff} hired on roster</small>
+        </div>
+        <div class="pc-stat-tile is-desks">
+          <span>Unlocked Desks</span>
+          <strong>${data.unlockedDesks}/${data.maxDesks}</strong>
+          <small>${data.officeWorkers.length} office staff seated</small>
+        </div>
+        <div class="pc-stat-tile is-cash">
+          <span>Total Revenue</span>
+          <strong>$${data.totalRevenue.toLocaleString()}</strong>
+        </div>
+        <div class="pc-stat-tile is-served">
+          <span>Orders Served</span>
+          <strong>${data.totalServed.toLocaleString()}</strong>
+        </div>
+        <div class="pc-stat-tile is-clean">
+          <span>Cleanliness</span>
+          <strong>${data.cleanliness}%</strong>
+        </div>
+        <div class="pc-stat-tile is-machines">
+          <span>Espresso Machines</span>
+          <strong>${data.inventory.coffeeMachines}/${INVENTORY_CATALOG.coffeeMachines.maxCount}</strong>
+        </div>
       </div>
     `;
   }

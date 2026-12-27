@@ -1,4 +1,5 @@
 import './style.css';
+import { soundManager } from './game/audio.ts';
 import { CafeEngine } from './game/cafeEngine.ts';
 import { CafeStore } from './game/store.ts';
 import { createBusinessAdvisor } from './services/businessAdvisor.ts';
@@ -27,6 +28,14 @@ function bootstrap(): void {
   let pcModal: OfficePcModal | null = null;
   let startOverlay: StartOverlay | null = null;
   let daySummaryOverlay: DaySummaryOverlay | null = null;
+
+  const unlockAudio = (): void => {
+    soundManager.unlock();
+    window.removeEventListener('pointerdown', unlockAudio);
+    window.removeEventListener('keydown', unlockAudio);
+  };
+  window.addEventListener('pointerdown', unlockAudio, { passive: true });
+  window.addEventListener('keydown', unlockAudio, { passive: true });
 
   const refreshInsight = (): void => {
     void advisor.getInsight(store.getHudSnapshot()).then((insight) => {
@@ -66,6 +75,7 @@ function bootstrap(): void {
   });
 
   daySummaryOverlay = new DaySummaryOverlay(app, () => {
+    soundManager.playClick();
     store.startNextDay();
   });
 
@@ -108,6 +118,8 @@ function bootstrap(): void {
         engine?.refreshBranding(cafeName || 'Oak & Ember Café', gender);
       },
       onStart: (cafeName, gender, resetProgress) => {
+        soundManager.unlock();
+        soundManager.playClick();
         store.startNewOrContinue(cafeName, gender, resetProgress);
         engine?.refreshBranding(store.cafeName, store.gender);
         startOverlay?.setVisible(false);
@@ -118,6 +130,7 @@ function bootstrap(): void {
 
   const onEscape = (e: KeyboardEvent): void => {
     if (e.code === 'Escape' && pcModal?.isOpen()) {
+      soundManager.playClick();
       closeOfficePc();
     }
   };
@@ -144,6 +157,8 @@ function bootstrap(): void {
 
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
+      window.removeEventListener('pointerdown', unlockAudio);
+      window.removeEventListener('keydown', unlockAudio);
       window.removeEventListener('keydown', onEscape);
       window.clearInterval(syncTimer);
       unsubscribe();

@@ -1,3 +1,4 @@
+import { soundManager } from '../game/audio.ts';
 import type { QuestHudState } from '../game/quests.ts';
 import type { CafeHudSnapshot, OrderTicketType } from '../game/types.ts';
 
@@ -82,7 +83,9 @@ const SVG_ICONS: Record<
   | 'endDay'
   | 'camera'
   | 'pc'
-  | 'warn',
+  | 'warn'
+  | 'soundOn'
+  | 'soundOff',
   string
 > = {
   calendar: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3.5" fill="#FFFDF7" stroke="#0B1324" stroke-width="2.2"/><path d="M3 9.5h18" stroke="#0B1324" stroke-width="2.2"/><path d="M3.5 8.5A3 3 0 016.5 5.5h11a3 3 0 013 3v1h-17v-1z" fill="#EF4444"/><path d="M8 3v4M16 3v4" stroke="#0B1324" stroke-width="2.4" stroke-linecap="round"/><rect x="7" y="13" width="4" height="3.5" rx="0.9" fill="#3B82F6"/><rect x="13" y="13" width="4" height="3.5" rx="0.9" fill="#93C5FD"/></svg>`,
@@ -96,6 +99,8 @@ const SVG_ICONS: Record<
   camera: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="6.5" width="18" height="12" rx="3" fill="#E0F2FE" stroke="#0B1324" stroke-width="2"/><circle cx="12" cy="12.5" r="3.2" fill="#38BDF8" stroke="#0B1324" stroke-width="1.8"/><path d="M8.5 6.5l1.2-2h4.6l1.2 2" fill="#E0F2FE" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
   pc: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4.5" width="18" height="11.5" rx="2.5" fill="#BAE6FD" stroke="#0B1324" stroke-width="2"/><path d="M8 20h8M12 16v4" stroke="#FFFDF7" stroke-width="2.2" stroke-linecap="round"/></svg>`,
   warn: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5L21 19H3L12 3.5z" fill="#FEF08A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M12 9.5v4.5M12 16.5h.01" stroke="#0B1324" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  soundOn: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h4l5-4v13l-5-4H4a1 1 0 01-1-1v-3a1 1 0 011-1z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M16.5 8.5a5 5 0 010 7M19.2 6a8.5 8.5 0 010 12" stroke="#FFFDF7" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  soundOff: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h4l5-4v13l-5-4H4a1 1 0 01-1-1v-3a1 1 0 011-1z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5" stroke="#FEF08A" stroke-width="2.4" stroke-linecap="round"/></svg>`,
   coffee: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 10h11v5a4 4 0 01-4 4H9a4 4 0 01-4-4v-5z" fill="#D97706" stroke="#0B1324" stroke-width="2"/><path d="M16 11.5h2a2.5 2.5 0 010 5h-2" stroke="#0B1324" stroke-width="2"/></svg>`,
   burger: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 11a8 8 0 0116 0H4z" fill="#F59E0B" stroke="#0B1324" stroke-width="2"/><rect x="3" y="12.5" width="18" height="3" rx="1.5" fill="#4ADE80" stroke="#0B1324" stroke-width="1.6"/><rect x="4" y="16" width="16" height="3.5" rx="1.7" fill="#D97706" stroke="#0B1324" stroke-width="1.8"/></svg>`,
   fries: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7.5 11L7 5.5M10.5 11V4.5M13.5 11V5.2M16.5 11L17 6" stroke="#FACC15" stroke-width="2.6" stroke-linecap="round"/><path d="M5.5 10.5h13l-1.6 9.5H7.1l-1.6-9.5z" fill="#EF4444" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
@@ -178,6 +183,7 @@ export class CafeHud {
   private readonly floorChipEl: HTMLElement;
   private readonly cashPillEl: HTMLElement;
   private readonly cashEl: HTMLElement;
+  private readonly audioBtn: HTMLButtonElement;
   private readonly scheduleEl: HTMLElement;
   private readonly dayEl: HTMLElement;
   private readonly clockEl: HTMLElement;
@@ -233,6 +239,10 @@ export class CafeHud {
               <span class="pill-cash-val" data-role="cash" data-r="cash">$0</span>
               <button type="button" class="cash-plus" disabled aria-label="Cash boost coming soon" title="Cash boost coming soon">+</button>
             </div>
+
+            <button type="button" class="hud-audio-btn" data-act="mute" aria-label="Mute sound" aria-pressed="false" title="Mute sound">
+              <span class="audio-ico" data-r="audio-ico">${SVG_ICONS.soundOn}</span>
+            </button>
           </div>
 
           <div class="hud-row-secondary hud-mini-stats">
@@ -342,6 +352,7 @@ export class CafeHud {
     this.floorChipEl = q('[data-r="floor"]');
     this.cashPillEl = q('[data-role="cash-pill"]');
     this.cashEl = q('[data-r="cash"]');
+    this.audioBtn = q<HTMLButtonElement>('[data-act="mute"]');
     this.scheduleEl = q('[data-role="status-widget"]');
     this.dayEl = q('[data-r="day"]');
     this.clockEl = q('[data-r="clock"]');
@@ -370,11 +381,35 @@ export class CafeHud {
     this.questCountEl = q('[data-r="quest-count"]');
     this.questRewardEl = q('[data-r="quest-reward"]');
 
-    q('[data-act="end"]').addEventListener('click', callbacks.onEndDay);
-    this.camBtn.addEventListener('click', callbacks.onToggleCamera);
-    q('[data-act="pc"]').addEventListener('click', callbacks.onOpenOfficePc);
-    q('[data-act="interact"]').addEventListener('click', callbacks.onInteract);
-    this.promptBtn.addEventListener('click', callbacks.onInteract);
+    this.syncAudioButton();
+    this.audioBtn.addEventListener('click', () => {
+      soundManager.unlock();
+      const muted = soundManager.toggleMute();
+      this.syncAudioButton();
+      if (!muted) {
+        soundManager.playClick();
+      }
+    });
+
+    q('[data-act="end"]').addEventListener('click', () => {
+      soundManager.playClick();
+      callbacks.onEndDay();
+    });
+    this.camBtn.addEventListener('click', () => {
+      soundManager.playClick();
+      callbacks.onToggleCamera();
+    });
+    q('[data-act="pc"]').addEventListener('click', () => {
+      soundManager.playClick();
+      callbacks.onOpenOfficePc();
+    });
+    q('[data-act="interact"]').addEventListener('click', () => {
+      callbacks.onInteract();
+    });
+    this.promptBtn.addEventListener('click', () => {
+      soundManager.playClick();
+      callbacks.onInteract();
+    });
 
     const sprintBtn = q<HTMLButtonElement>('[data-act="sprint"]');
     const setSprint = (on: boolean): void => callbacks.onSprintChange?.(on);
@@ -427,6 +462,19 @@ export class CafeHud {
       if (e.pointerId === activeId) reset();
     });
     pad.addEventListener('pointercancel', reset);
+  }
+
+  private syncAudioButton(): void {
+    const muted = soundManager.isMuted();
+    this.audioBtn.classList.toggle('is-muted', muted);
+    this.audioBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    const label = muted ? 'Unmute sound' : 'Mute sound';
+    this.audioBtn.setAttribute('aria-label', label);
+    this.audioBtn.title = label;
+    const ico = this.audioBtn.querySelector<HTMLElement>('[data-r="audio-ico"]');
+    if (ico) {
+      ico.innerHTML = muted ? SVG_ICONS.soundOff : SVG_ICONS.soundOn;
+    }
   }
 
   private triggerPop(el: HTMLElement): void {

@@ -1,3 +1,4 @@
+import { soundManager } from '../game/audio.ts';
 import {
   CAFE_STAFF_CATALOG,
   INVENTORY_CATALOG,
@@ -187,9 +188,15 @@ export class OfficePcModal {
     this.insightHeadEl = this.req('[data-role="insight-head"]');
     this.insightTipEl = this.req('[data-role="insight-tip"]');
 
-    this.req('[data-role="close-btn"]').addEventListener('click', () => callbacks.onClose());
+    this.req('[data-role="close-btn"]').addEventListener('click', () => {
+      soundManager.playClick();
+      callbacks.onClose();
+    });
     this.backdrop.addEventListener('click', (e) => {
-      if (e.target === this.backdrop) callbacks.onClose();
+      if (e.target === this.backdrop) {
+        soundManager.playClick();
+        callbacks.onClose();
+      }
     });
 
     this.advisorBadgeEl.addEventListener('click', () => {
@@ -221,6 +228,7 @@ export class OfficePcModal {
 
   private selectTab(tab: TabKey): void {
     if (this.activeTab === tab && this.lastBodyKey !== '') return;
+    soundManager.playClick();
     this.activeTab = tab;
     this.lastBodyKey = '';
     this.syncTabButtons();

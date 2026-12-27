@@ -1,3 +1,4 @@
+import { soundManager } from './audio.ts';
 import {
   CAFE_STAFF_CATALOG,
   INVENTORY_CATALOG,
@@ -445,6 +446,7 @@ export class CafeStore {
     }
 
     if (completedCount > 0 && lastCompleted) {
+      soundManager.playLevelUp();
       const doneSuffix =
         this.currentQuestIndex >= QUEST_LIST.length ? ' All 25 quests complete!' : '';
       if (completedCount === 1) {
@@ -485,6 +487,7 @@ export class CafeStore {
       this.pushToast(`Café reached Level ${this.level}! +$25 milestone bonus.`, 'success');
     }
     if (this.level > prevLevel && !this.isCheckingQuests) {
+      soundManager.playLevelUp();
       this.checkQuestProgress();
     }
   }
@@ -591,10 +594,12 @@ export class CafeStore {
   public buyInventory(key: InventoryKey): boolean {
     const item = INVENTORY_CATALOG[key];
     if (this.inventory[key] >= item.maxCount) {
+      soundManager.playError();
       this.pushToast(`${item.label} is already at max capacity.`, 'warn');
       return false;
     }
     if (this.cash < item.cost) {
+      soundManager.playError();
       this.pushToast(`Not enough cash for ${item.label} ($${item.cost}).`, 'warn');
       return false;
     }
@@ -602,6 +607,7 @@ export class CafeStore {
     this.dayStats.expenses += item.cost;
     this.inventory[key] = Math.min(item.maxCount, this.inventory[key] + item.packSize);
     this.questInventoryBought += 1;
+    soundManager.playCash();
     this.pushToast(
       key === 'coffeeMachines'
         ? `Installed Espresso Machine #${this.inventory.coffeeMachines}! Brew speed up.`
@@ -621,12 +627,14 @@ export class CafeStore {
       return this.toggleCafeStaffActive(role);
     }
     if (this.cash < member.hireCost) {
+      soundManager.playError();
       this.pushToast(`Need $${member.hireCost} to hire ${member.roleLabel}.`, 'warn');
       return false;
     }
     this.cash -= member.hireCost;
     member.hired = true;
     member.active = true;
+    soundManager.playCash();
     this.pushToast(`Hired ${member.name} (${member.roleLabel}).`, 'success');
     this.checkQuestProgress();
     this.save();
@@ -641,6 +649,7 @@ export class CafeStore {
     if (!member.active) {
       member.anim = 'idle';
     }
+    soundManager.playClick();
     this.pushToast(
       `${member.name} is now ${member.active ? 'ON DUTY' : 'ON BREAK'}.`,
       member.active ? 'success' : 'info',
@@ -652,17 +661,20 @@ export class CafeStore {
 
   public unlockNextDesk(): boolean {
     if (this.unlockedDesks >= OFFICE_DESK_SPOTS.length) {
+      soundManager.playError();
       this.pushToast('All 4 office desks are already unlocked.', 'info');
       return false;
     }
     const spot = OFFICE_DESK_SPOTS[this.unlockedDesks];
     if (!spot) return false;
     if (this.cash < spot.unlockCost) {
+      soundManager.playError();
       this.pushToast(`Need $${spot.unlockCost} to unlock ${spot.label}.`, 'warn');
       return false;
     }
     this.cash -= spot.unlockCost;
     this.unlockedDesks += 1;
+    soundManager.playCash();
     this.pushToast(`Unlocked ${spot.label} on Floor 2!`, 'success');
     this.checkQuestProgress();
     this.save();
@@ -672,6 +684,7 @@ export class CafeStore {
 
   public hireOfficeWorker(tier: OfficeWorkerTier): boolean {
     if (this.officeWorkers.length >= this.unlockedDesks) {
+      soundManager.playError();
       this.pushToast('Unlock another Floor 2 desk before hiring more office staff.', 'warn');
       return false;
     }
@@ -680,11 +693,13 @@ export class CafeStore {
       (s) => s.index < this.unlockedDesks && !usedIndices.has(s.index),
     );
     if (!freeSpot) {
+      soundManager.playError();
       this.pushToast('No open desk available.', 'warn');
       return false;
     }
     const def = OFFICE_WORKER_CATALOG[tier];
     if (this.cash < def.hireCost) {
+      soundManager.playError();
       this.pushToast(`Need $${def.hireCost} to hire ${def.title}.`, 'warn');
       return false;
     }
@@ -704,6 +719,7 @@ export class CafeStore {
       gender: def.gender,
     };
     this.officeWorkers.push(worker);
+    soundManager.playCash();
     this.pushToast(
       `Hired ${worker.name}: +${worker.popularityBonus} Pop, +${Math.round(worker.profitMultiplierBonus * 100)}% Profit!`,
       'success',
@@ -719,6 +735,7 @@ export class CafeStore {
     if (idx < 0) return;
     const [removed] = this.officeWorkers.splice(idx, 1);
     if (removed) {
+      soundManager.playClick();
       this.pushToast(`Released ${removed.name} from desk #${removed.deskIndex + 1}.`, 'info');
     }
     this.save();
@@ -815,6 +832,7 @@ export class CafeStore {
         this.heldDrinkName = 'House Brew';
         this.heldQuality = 'good';
         this.brewingFlashTimer = 1.0;
+        soundManager.playCookStart();
         this.pushToast('Poured fresh coffee cup! Bring to Assembly or a coffee guest.', 'success');
         this.notify();
         return true;
@@ -823,12 +841,14 @@ export class CafeStore {
       return false;
     }
     if (!this.consumeOneDrinkStock()) {
+      soundManager.playError();
       this.pushToast('Out of coffee stock! Restock via the Office PC.', 'warn');
       return false;
     }
     queued.status = 'brewing';
     queued.brewProgress = 0.45;
     this.brewingFlashTimer = 1.2;
+    soundManager.playCookStart();
     this.pushToast(`Brewing ${queued.drinkName} for Seat #${queued.seatNumber}...`, 'success');
     this.notify();
     return true;
@@ -873,6 +893,7 @@ export class CafeStore {
     this.cash += 3;
     this.dayStats.tips += 3;
     this.dayStats.revenue += 3;
+    soundManager.playCash();
     this.awardXp(8);
     this.pushToast(`Table #${seatId + 1} cleaned! +$3 tip · +8 XP`, 'success');
     this.notify();
@@ -881,6 +902,7 @@ export class CafeStore {
 
   public interactPrepRack(): boolean {
     if (this.heldItem !== 'none') {
+      soundManager.playError();
       this.pushToast(`Hands full (${this.getHeldLabel()}). Drop off or use Trash Bin.`, 'warn');
       return false;
     }
@@ -891,23 +913,28 @@ export class CafeStore {
 
     if (pick === 'raw_patty') {
       if (this.inventory.rawPatties < 1) {
+        soundManager.playError();
         this.pushToast('Out of raw patties! Restock on Office PC.', 'warn');
         return false;
       }
       this.inventory.rawPatties -= 1;
       this.heldItem = 'raw_patty';
       this.heldQuality = 'raw';
+      soundManager.playClick();
       this.pushToast('Picked up Raw Patty. Place on Grill 1 or 2.', 'info');
     } else if (pick === 'bun') {
       if (this.inventory.buns < 1) {
+        soundManager.playError();
         this.pushToast('Out of brioche buns! Restock on Office PC.', 'warn');
         return false;
       }
       this.inventory.buns -= 1;
       this.heldItem = 'bun';
+      soundManager.playClick();
       this.pushToast('Picked up Brioche Bun. Place at Assembly Counter.', 'info');
     } else {
       this.heldItem = 'wrapper';
+      soundManager.playClick();
       this.pushToast('Picked up Burger Wrapper. Place at Assembly Counter.', 'info');
     }
 
@@ -926,6 +953,7 @@ export class CafeStore {
     this.heldQuality = 'raw';
     this.heldTray = null;
     this.heldDrinkName = '';
+    soundManager.playClick();
     this.pushToast(
       wasBurnt ? 'Disposed burnt item in Kitchen Trash Bin.' : `Discarded ${label}.`,
       wasBurnt ? 'success' : 'info',
@@ -946,11 +974,13 @@ export class CafeStore {
           this.heldQuality = 'raw';
         } else if (this.heldItem === 'none') {
           if (this.inventory.rawPatties < 1) {
+            soundManager.playError();
             this.pushToast('Out of Burger Patties! Restock via the Office PC.', 'warn');
             return false;
           }
           this.inventory.rawPatties -= 1;
         } else {
+          soundManager.playError();
           this.pushToast(`Cannot place ${this.getHeldLabel()} on grill.`, 'warn');
           return false;
         }
@@ -962,6 +992,7 @@ export class CafeStore {
         slot.sideACook = 0;
         slot.sideBCook = 0;
         slot.quality = 'raw';
+        soundManager.playCookStart();
         this.pushToast(`${slot.label}: raw patty placed (Side A searing).`, 'info');
         this.save();
         this.notify();
@@ -970,6 +1001,7 @@ export class CafeStore {
 
       if (slot.state === 'burnt' || slot.quality === 'burnt') {
         if (this.heldItem !== 'none') {
+          soundManager.playError();
           this.pushToast('Empty hands first (or use Trash Bin) to remove burnt patty.', 'warn');
           return false;
         }
@@ -983,6 +1015,7 @@ export class CafeStore {
         slot.sideACook = 0;
         slot.sideBCook = 0;
         slot.quality = 'raw';
+        soundManager.playError();
         this.pushToast(`Picked up burnt patty from ${slot.label} — toss in Trash Bin!`, 'warn');
         this.notify();
         return true;
@@ -996,6 +1029,7 @@ export class CafeStore {
         }
         slot.isFlipped = true;
         slot.flipped = true;
+        soundManager.playCookStart();
         this.pushToast(
           `Flipped ${slot.label}! Side A: ${Math.round(slot.sideACook)}% — searing Side B.`,
           'success',
@@ -1006,6 +1040,7 @@ export class CafeStore {
 
       // Retrieve cooked patty from Side B
       if (this.heldItem !== 'none') {
+        soundManager.playError();
         this.pushToast(`Hands full (${this.getHeldLabel()}). Drop at Assembly first.`, 'warn');
         return false;
       }
@@ -1018,15 +1053,19 @@ export class CafeStore {
       this.heldItem = finalQuality === 'burnt' ? 'burnt_item' : 'cooked_patty';
       this.heldQuality = finalQuality;
       if (finalQuality === 'good') {
+        soundManager.playClick();
         this.awardXp(14);
         this.pushToast(`Perfect patty from ${slot.label}! Bring to Assembly.`, 'success');
       } else if (finalQuality === 'overcooked') {
+        soundManager.playClick();
         this.awardXp(8);
         this.pushToast(`Overcooked patty from ${slot.label}. Still edible, smaller tip.`, 'warn');
       } else if (finalQuality === 'undercooked') {
+        soundManager.playClick();
         this.awardXp(6);
         this.pushToast(`Undercooked patty from ${slot.label}. Guests prefer seared!`, 'warn');
       } else {
+        soundManager.playError();
         this.pushToast(`Burnt patty from ${slot.label}! Toss it in the Trash Bin.`, 'warn');
       }
       slot.state = 'idle';
@@ -1045,6 +1084,7 @@ export class CafeStore {
     // ---- Twin Basket Fryer ----
     if (slot.state === 'idle') {
       if (this.inventory.rawFries < 1) {
+        soundManager.playError();
         this.pushToast('Out of Raw Fries! Restock via the Office PC.', 'warn');
         return false;
       }
@@ -1055,6 +1095,7 @@ export class CafeStore {
       slot.flipped = false;
       slot.isFlipped = false;
       slot.quality = 'raw';
+      soundManager.playCookStart();
       this.pushToast(`${slot.label} started frying`, 'info');
       this.save();
       this.notify();
@@ -1069,12 +1110,14 @@ export class CafeStore {
 
     if (slot.state === 'ready') {
       if (this.heldItem !== 'none') {
+        soundManager.playError();
         this.pushToast(`Hands full (${this.getHeldLabel()}). Place at Assembly first.`, 'warn');
         return false;
       }
       this.heldItem = 'fries_basket';
       this.heldQuality = 'good';
       this.kitchenHolding.cookedFries += 1;
+      soundManager.playClick();
       this.awardXp(10);
       slot.state = 'idle';
       slot.elapsed = 0;
@@ -1088,6 +1131,7 @@ export class CafeStore {
 
     // burnt fries
     if (this.heldItem !== 'none') {
+      soundManager.playError();
       this.pushToast('Empty hands first to remove burnt fries.', 'warn');
       return false;
     }
@@ -1097,6 +1141,7 @@ export class CafeStore {
     slot.elapsed = 0;
     slot.burnElapsed = 0;
     slot.quality = 'raw';
+    soundManager.playError();
     this.pushToast(`Picked up burnt fries from ${slot.label} — toss in Trash Bin!`, 'warn');
     this.notify();
     return true;
@@ -1198,11 +1243,13 @@ export class CafeStore {
     }
     if (!b.hasBun) {
       if (this.inventory.buns < 1) {
+        soundManager.playError();
         this.pushToast('Out of Brioche Buns! Order via Office PC.', 'warn');
         return false;
       }
       this.inventory.buns -= 1;
       b.hasBun = true;
+      soundManager.playClick();
       this.pushToast('Placed Brioche Bun on board (now add a grilled patty!).', 'info');
       this.notify();
       return true;
@@ -1224,6 +1271,7 @@ export class CafeStore {
       if (order.status === 'needs_order') {
         order.status = 'queued';
         customer.state = 'waiting';
+        soundManager.playClick();
         this.pushToast(`Took Seat #${seatId + 1} ticket: ${order.label}`, 'success');
         this.notify();
         return true;
@@ -1246,6 +1294,7 @@ export class CafeStore {
         seat.occupiedBy = null;
         seat.isDirty = true;
       }
+      soundManager.playError();
       this.pushToast(`Served burnt food to Seat #${seatId + 1}! Guest walked out (-6 Pop).`, 'warn');
       this.notify();
       return true;
@@ -1328,6 +1377,8 @@ export class CafeStore {
       `Seat #${seatId + 1} served (${quality})! +$${baseEarned}${tip > 0 ? ` + $${tip} tip` : ''} · +${xpGain} XP`,
       quality === 'good' ? 'success' : 'warn',
     );
+    soundManager.playServeSuccess();
+    soundManager.playCash();
     this.checkQuestProgress();
     this.save();
     this.notify();
@@ -1388,6 +1439,7 @@ export class CafeStore {
           if (slot.sideACook >= 122) {
             slot.state = 'burnt';
             slot.quality = 'burnt';
+            soundManager.playError();
             this.pushToast(`${slot.label} burnt on Side A! Discard in Trash Bin.`, 'warn');
           } else if (slot.sideACook >= 68) {
             slot.state = 'ready';
@@ -1402,9 +1454,11 @@ export class CafeStore {
           slot.quality = computeGrillQuality(slot.sideACook, slot.sideBCook, true);
           if (slot.quality === 'burnt') {
             slot.state = 'burnt';
+            soundManager.playError();
             this.pushToast(`${slot.label} burnt! Take to Trash Bin.`, 'warn');
           } else if (slot.quality === 'good' && prevState !== 'ready') {
             slot.state = 'ready';
+            soundManager.playOrderBell();
             this.pushToast(`Patty ready on ${slot.label}! Press E to pick up.`, 'success');
           } else if (slot.quality === 'overcooked') {
             slot.state = 'ready';
@@ -1423,6 +1477,7 @@ export class CafeStore {
           slot.state = 'ready';
           slot.quality = 'good';
           slot.burnElapsed = 0;
+          soundManager.playOrderBell();
           this.pushToast(`${slot.label} is ready!`, 'success');
         }
       } else if (slot.state === 'ready') {
@@ -1431,6 +1486,7 @@ export class CafeStore {
           slot.burnElapsed = slot.burnDuration;
           slot.state = 'burnt';
           slot.quality = 'burnt';
+          soundManager.playError();
           this.pushToast(`${slot.label} burnt! Pick up and toss in Trash Bin.`, 'warn');
         }
       }
@@ -1614,6 +1670,7 @@ export class CafeStore {
             patience: c.patience,
             maxPatience: c.maxPatience,
           });
+          soundManager.playOrderBell();
         }
       } else if (c.state === 'ordering' || c.state === 'waiting') {
         c.anim = 'sit';
@@ -1785,6 +1842,7 @@ export class CafeStore {
     this.dayStats.happyGuests += 1;
     this.dayStats.tips += tip;
     this.dayStats.revenue += earned + tip;
+    soundManager.playServeSuccess();
     this.awardXp(15);
     this.checkQuestProgress();
     this.save();

@@ -543,6 +543,76 @@ body,
   cursor: not-allowed;
 }
 
+/* Glossy Mute / Unmute Audio Toggle */
+.hud-audio-btn {
+  pointer-events: auto;
+  appearance: none;
+  position: relative;
+  overflow: clip;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 14px;
+  border: 2.5px solid #0b1324;
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  color: #fffdf7;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.35),
+    0 3px 0 #0b1324,
+    0 8px 16px rgba(11, 19, 36, 0.25);
+}
+
+.hud-audio-btn::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  top: 2px;
+  height: 44%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0));
+  pointer-events: none;
+}
+
+.hud-audio-btn.is-muted {
+  background: linear-gradient(180deg, #fb7185 0%, #be123c 100%);
+}
+
+.audio-ico {
+  position: relative;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+}
+
+.audio-ico svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (hover: hover) {
+  .hud-audio-btn:hover {
+    transform: translateY(-1.5px);
+    filter: brightness(1.06);
+  }
+}
+
+.hud-audio-btn:active {
+  transform: translateY(2px);
+}
+
+.hud-audio-btn:focus-visible {
+  outline: 3px solid #fef08a;
+  outline-offset: 2px;
+}
+
 /* Row 2 Secondary Mini-Stats */
 .mini-pill {
   position: relative;

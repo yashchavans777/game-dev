@@ -50,10 +50,7 @@ export interface HudCallbacks {
   onSprintChange?: (sprinting: boolean) => void;
 }
 
-const SVG_ICONS: Record<
-  HudOrderKind | 'coin' | 'clock' | 'star' | 'seat' | 'orders' | 'pop' | 'mult',
-  string
-> = {
+const SVG_ICONS: Record<HudOrderKind | 'coin' | 'clock' | 'star' | 'seat' | 'orders' | 'pop' | 'mult', string> = {
   coin: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" fill="#FACC15" stroke="#170C07" stroke-width="2.2"/><circle cx="12" cy="12" r="6" stroke="#B45309" stroke-width="1.6"/><path d="M12 7.5v9M9.8 10c0-1 1-1.6 2.2-1.6s2.2.6 2.2 1.6-1 1.5-2.2 1.8-2.2.8-2.2 1.8 1 1.6 2.2 1.6 2.2-.6 2.2-1.6" stroke="#78350F" stroke-width="1.8" stroke-linecap="round"/></svg>`,
   clock: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" fill="#FFFDF7" stroke="#170C07" stroke-width="2.2"/><path d="M12 7v5.3l3.5 2.1" stroke="#EA580C" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   star: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.1 6.4 20l1.1-6.2L3 9.6l6.2-.9L12 3z" fill="#FEF08A" stroke="#170C07" stroke-width="2" stroke-linejoin="round"/></svg>`,

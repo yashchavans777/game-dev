@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { KITCHEN_SLOT_COORDS, OFFICE_DESK_SPOTS, SEAT_SPOTS, WORLD, ZONES } from './constants.ts';
 import { CollisionSystem } from './collision.ts';
 import { CharacterRig } from './characterRig.ts';
+import { FloatingTextManager } from '../ui/floatingText.ts';
 import type { CafeStore } from './store.ts';
 import type {
   AnimClip,
   CafeStaffRole,
   CharacterGender,
   CustomerOrder,
+  FeedbackEvent,
   InteractionPrompt,
 } from './types.ts';
 import { buildCafeWorld } from './worldBuilder.ts';
@@ -104,6 +106,8 @@ export class CafeEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly collision = new CollisionSystem();
   private readonly world: CafeWorldHandle;
+  private readonly floatingText: FloatingTextManager;
+  private readonly feedbackPos = new THREE.Vector3();
 
   private playerRig: CharacterRig;
   private playerGenderBuilt: CharacterGender;
@@ -159,6 +163,9 @@ export class CafeEngine {
     this.camera = new THREE.PerspectiveCamera(52, width / height, 0.2, 120);
     this.camera.position.copy(this.smoothCamPos);
     this.camera.lookAt(this.smoothCamLook);
+
+    this.floatingText = new FloatingTextManager(container.parentElement ?? container);
+    this.floatingText.setCamera(this.camera);
 
     this.setupLighting();
 
@@ -409,8 +416,65 @@ export class CafeEngine {
     this.world.updateAmbient(dt, this.elapsed, pcNearby, this.store.cookingSlots);
 
     this.renderer.render(this.scene, this.camera);
+    this.flushFeedbackEvents();
     this.rafId = requestAnimationFrame(this.loop);
   };
+
+  private flushFeedbackEvents(): void {
+    const events = this.store.consumeFeedbackEvents();
+    if (events.length === 0) return;
+
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+
+    for (const ev of events) {
+      this.spawnFeedbackEvent(ev, width, height);
+    }
+  }
+
+  private spawnFeedbackEvent(ev: FeedbackEvent, width: number, height: number): void {
+    const offsetY = ev.offsetY ?? 0;
+    const t = ev.target;
+
+    if (t.kind === 'screen') {
+      const yRatio = t.yRatio ?? 0.24;
+      this.floatingText.spawnAtScreen(width * 0.5, height * yRatio, ev.text, ev.tone);
+      return;
+    }
+
+    if (t.kind === 'world') {
+      this.feedbackPos.set(t.x, t.y + offsetY, t.z);
+      this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
+      return;
+    }
+
+    if (t.kind === 'seat') {
+      const spot = SEAT_SPOTS[t.seatId];
+      if (!spot) {
+        this.feedbackPos.set(this.playerPos.x, this.playerPos.y + 2.2 + offsetY, this.playerPos.z);
+      } else {
+        this.feedbackPos.set(spot.x, spot.tableY + 1.55 + offsetY, spot.z);
+      }
+      this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
+      return;
+    }
+
+    if (t.kind === 'slot') {
+      const coord = KITCHEN_SLOT_COORDS[t.slotId];
+      this.feedbackPos.set(coord.x, 1.85 + offsetY, coord.z);
+      this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
+      return;
+    }
+
+    if (t.kind === 'espresso') {
+      this.feedbackPos.set(ZONES.espressoStation.x, 2.0 + offsetY, ZONES.espressoStation.z - 0.65);
+      this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
+      return;
+    }
+
+    this.feedbackPos.set(this.playerPos.x, this.playerPos.y + 2.2 + offsetY, this.playerPos.z);
+    this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
+  }
 
   private updatePlayer(dt: number): void {
     // Optional keyboard camera orbit with left/right arrow keys
@@ -892,6 +956,7 @@ export class CafeEngine {
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
+    this.floatingText.destroy();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

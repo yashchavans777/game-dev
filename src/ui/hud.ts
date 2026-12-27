@@ -178,6 +178,7 @@ export class CafeHud {
   private lastToastKey = '';
   private lastQuestKey = '';
   private lastQuestStep = -1;
+  private lastQuestProgress = -1;
 
   private readonly brandNameEl: HTMLElement;
   private readonly floorChipEl: HTMLElement;
@@ -621,10 +622,20 @@ export class CafeHud {
     }
 
     if (snap.cash !== this.lastCash) {
-      const changed = !Number.isNaN(this.lastCash);
+      const prevCash = this.lastCash;
+      const changed = !Number.isNaN(prevCash);
       this.lastCash = snap.cash;
       this.cashEl.textContent = `$${snap.cash.toLocaleString()}`;
-      if (changed) this.triggerPop(this.cashPillEl);
+      if (changed) {
+        if (snap.cash > prevCash) {
+          this.cashPillEl.classList.remove('is-pop', 'is-bump');
+          void this.cashPillEl.offsetWidth;
+          this.cashPillEl.classList.add('is-bump');
+        } else {
+          this.cashPillEl.classList.remove('is-bump');
+          this.triggerPop(this.cashPillEl);
+        }
+      }
     }
 
     if (snap.popularity !== this.lastPop) {
@@ -714,14 +725,21 @@ export class CafeHud {
           this.questMetaEl.hidden = false;
           this.questBannerEl.hidden = false;
 
-          if (this.lastQuestStep > 0 && q.stepNumber > this.lastQuestStep) {
+          const advancedStep = this.lastQuestStep > 0 && q.stepNumber > this.lastQuestStep;
+          const gainedProgress =
+            this.lastQuestStep === q.stepNumber &&
+            this.lastQuestProgress >= 0 &&
+            q.progress > this.lastQuestProgress;
+          if (advancedStep || gainedProgress) {
             this.triggerPop(this.questBannerEl);
           }
           this.lastQuestStep = q.stepNumber;
+          this.lastQuestProgress = q.progress;
         } else {
           this.questBannerEl.hidden = true;
           this.questTextEl.replaceChildren();
           this.lastQuestStep = -1;
+          this.lastQuestProgress = -1;
         }
       }
     }

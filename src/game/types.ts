@@ -241,6 +241,23 @@ export interface CafeToast {
   ttl: number;
 }
 
+export type FeedbackTone = 'cash' | 'xp' | 'perfect' | 'warn' | 'level';
+
+export type FeedbackTarget =
+  | { kind: 'world'; x: number; y: number; z: number }
+  | { kind: 'seat'; seatId: number }
+  | { kind: 'slot'; slotId: CookingSlotId }
+  | { kind: 'espresso' }
+  | { kind: 'player' }
+  | { kind: 'screen'; yRatio?: number };
+
+export interface FeedbackEvent {
+  text: string;
+  tone: FeedbackTone;
+  target: FeedbackTarget;
+  offsetY?: number;
+}
+
 export interface DaySummary {
   dayNumber: number;
   ordersServed: number;

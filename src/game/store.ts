@@ -28,6 +28,7 @@ import type {
   CustomerEntity,
   CustomerOrder,
   DaySummary,
+  FeedbackEvent,
   GamePhase,
   GrillQuality,
   HeldItemKind,
@@ -278,6 +279,7 @@ export class CafeStore {
   private questInventoryBought = 0;
   private questDaysCompleted = 0;
   private isCheckingQuests = false;
+  private feedbackQueue: FeedbackEvent[] = [];
 
   constructor() {
     this.initFreshCollections();
@@ -286,6 +288,20 @@ export class CafeStore {
       this.applyPersistedData(saved);
       this.hasSavedRun = true;
     }
+  }
+
+  private emitFeedback(event: FeedbackEvent): void {
+    if (this.feedbackQueue.length >= 32) {
+      this.feedbackQueue.shift();
+    }
+    this.feedbackQueue.push(event);
+  }
+
+  public consumeFeedbackEvents(): FeedbackEvent[] {
+    if (this.feedbackQueue.length === 0) return [];
+    const batch = this.feedbackQueue;
+    this.feedbackQueue = [];
+    return batch;
   }
 
   private initFreshCollections(): void {
@@ -447,6 +463,11 @@ export class CafeStore {
 
     if (completedCount > 0 && lastCompleted) {
       soundManager.playLevelUp();
+      this.emitFeedback({
+        text: completedCount === 1 ? `QUEST #${lastCompleted.stepNumber}! +$${totalCash}` : `QUESTS! +$${totalCash}`,
+        tone: 'level',
+        target: { kind: 'screen', yRatio: 0.29 },
+      });
       const doneSuffix =
         this.currentQuestIndex >= QUEST_LIST.length ? ' All 25 quests complete!' : '';
       if (completedCount === 1) {
@@ -484,6 +505,11 @@ export class CafeStore {
       this.level += 1;
       this.cash += 25;
       this.dayStats.revenue += 25;
+      this.emitFeedback({
+        text: 'LEVEL UP!',
+        tone: 'level',
+        target: { kind: 'screen', yRatio: 0.21 },
+      });
       this.pushToast(`Café reached Level ${this.level}! +$25 milestone bonus.`, 'success');
     }
     if (this.level > prevLevel && !this.isCheckingQuests) {
@@ -809,6 +835,11 @@ export class CafeStore {
       this.brewingFlashTimer = 0.7;
       if (brewing.brewProgress >= 1) {
         brewing.status = 'ready';
+        this.emitFeedback({
+          text: 'READY!',
+          tone: 'perfect',
+          target: { kind: 'espresso' },
+        });
         if (this.heldItem === 'none') {
           this.heldItem = 'coffee_cup';
           this.heldDrinkName = brewing.drinkName;
@@ -894,6 +925,17 @@ export class CafeStore {
     this.dayStats.tips += 3;
     this.dayStats.revenue += 3;
     soundManager.playCash();
+    this.emitFeedback({
+      text: 'TIP +$3',
+      tone: 'cash',
+      target: { kind: 'seat', seatId },
+    });
+    this.emitFeedback({
+      text: '+8 XP',
+      tone: 'xp',
+      target: { kind: 'seat', seatId },
+      offsetY: 0.42,
+    });
     this.awardXp(8);
     this.pushToast(`Table #${seatId + 1} cleaned! +$3 tip · +8 XP`, 'success');
     this.notify();
@@ -1295,6 +1337,11 @@ export class CafeStore {
         seat.isDirty = true;
       }
       soundManager.playError();
+      this.emitFeedback({
+        text: 'BURNT!',
+        tone: 'warn',
+        target: { kind: 'seat', seatId },
+      });
       this.pushToast(`Served burnt food to Seat #${seatId + 1}! Guest walked out (-6 Pop).`, 'warn');
       this.notify();
       return true;
@@ -1361,6 +1408,33 @@ export class CafeStore {
     this.dayStats.ordersServed += 1;
     this.dayStats.tips += tip;
     this.dayStats.revenue += totalEarned;
+    if (quality === 'burnt') {
+      this.emitFeedback({
+        text: 'BURNT!',
+        tone: 'warn',
+        target: { kind: 'seat', seatId },
+      });
+    } else {
+      this.emitFeedback({
+        text: `+$${baseEarned}`,
+        tone: 'cash',
+        target: { kind: 'seat', seatId },
+      });
+      if (tip > 0) {
+        this.emitFeedback({
+          text: `TIP +$${tip}`,
+          tone: 'perfect',
+          target: { kind: 'seat', seatId },
+          offsetY: 0.42,
+        });
+      }
+      this.emitFeedback({
+        text: `+${xpGain} XP`,
+        tone: 'xp',
+        target: { kind: 'seat', seatId },
+        offsetY: tip > 0 ? 0.84 : 0.42,
+      });
+    }
     this.awardXp(xpGain);
 
     this.orders = this.orders.filter((o) => o.id !== order.id);
@@ -1434,12 +1508,22 @@ export class CafeStore {
           const prevQuality = slot.quality;
           slot.quality = computeGrillQuality(slot.sideACook, slot.sideBCook, false);
           if (slot.sideACook >= 72 && prevQuality === 'undercooked') {
+            this.emitFeedback({
+              text: 'FLIP!',
+              tone: 'perfect',
+              target: { kind: 'slot', slotId: slot.id },
+            });
             this.pushToast(`Flip ${slot.label} now! Side A ready.`, 'info');
           }
           if (slot.sideACook >= 122) {
             slot.state = 'burnt';
             slot.quality = 'burnt';
             soundManager.playError();
+            this.emitFeedback({
+              text: 'BURNT!',
+              tone: 'warn',
+              target: { kind: 'slot', slotId: slot.id },
+            });
             this.pushToast(`${slot.label} burnt on Side A! Discard in Trash Bin.`, 'warn');
           } else if (slot.sideACook >= 68) {
             slot.state = 'ready';
@@ -1455,10 +1539,20 @@ export class CafeStore {
           if (slot.quality === 'burnt') {
             slot.state = 'burnt';
             soundManager.playError();
+            this.emitFeedback({
+              text: 'BURNT!',
+              tone: 'warn',
+              target: { kind: 'slot', slotId: slot.id },
+            });
             this.pushToast(`${slot.label} burnt! Take to Trash Bin.`, 'warn');
           } else if (slot.quality === 'good' && prevState !== 'ready') {
             slot.state = 'ready';
             soundManager.playOrderBell();
+            this.emitFeedback({
+              text: 'READY!',
+              tone: 'perfect',
+              target: { kind: 'slot', slotId: slot.id },
+            });
             this.pushToast(`Patty ready on ${slot.label}! Press E to pick up.`, 'success');
           } else if (slot.quality === 'overcooked') {
             slot.state = 'ready';
@@ -1478,6 +1572,11 @@ export class CafeStore {
           slot.quality = 'good';
           slot.burnElapsed = 0;
           soundManager.playOrderBell();
+          this.emitFeedback({
+            text: 'READY!',
+            tone: 'perfect',
+            target: { kind: 'slot', slotId: slot.id },
+          });
           this.pushToast(`${slot.label} is ready!`, 'success');
         }
       } else if (slot.state === 'ready') {
@@ -1487,6 +1586,11 @@ export class CafeStore {
           slot.state = 'burnt';
           slot.quality = 'burnt';
           soundManager.playError();
+          this.emitFeedback({
+            text: 'BURNT!',
+            tone: 'warn',
+            target: { kind: 'slot', slotId: slot.id },
+          });
           this.pushToast(`${slot.label} burnt! Pick up and toss in Trash Bin.`, 'warn');
         }
       }
@@ -1553,6 +1657,11 @@ export class CafeStore {
         order.brewProgress = Math.min(1, order.brewProgress + brewRate * dt);
         if (order.brewProgress >= 1) {
           order.status = 'ready';
+          this.emitFeedback({
+            text: 'READY!',
+            tone: 'perfect',
+            target: { kind: 'espresso' },
+          });
         }
       }
     }
@@ -1843,6 +1952,25 @@ export class CafeStore {
     this.dayStats.tips += tip;
     this.dayStats.revenue += earned + tip;
     soundManager.playServeSuccess();
+    this.emitFeedback({
+      text: `+$${earned}`,
+      tone: 'cash',
+      target: { kind: 'seat', seatId: order.seatId },
+    });
+    if (tip > 0) {
+      this.emitFeedback({
+        text: `TIP +$${tip}`,
+        tone: 'perfect',
+        target: { kind: 'seat', seatId: order.seatId },
+        offsetY: 0.42,
+      });
+    }
+    this.emitFeedback({
+      text: '+15 XP',
+      tone: 'xp',
+      target: { kind: 'seat', seatId: order.seatId },
+      offsetY: tip > 0 ? 0.84 : 0.42,
+    });
     this.awardXp(15);
     this.checkQuestProgress();
     this.save();

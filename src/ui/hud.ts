@@ -1,4 +1,6 @@
-export type HudOrderKind = 'coffee' | 'burger' | 'pastry' | 'drink';
+import type { CafeHudSnapshot, OrderTicketType } from '../game/types.ts';
+
+export type HudOrderKind = 'coffee' | 'burger' | 'fries' | 'combo' | 'pastry' | 'drink';
 
 export interface HudOrderTicket {
   id: string;
@@ -16,6 +18,7 @@ export interface HudPrompt {
 }
 
 export interface HudToast {
+  id?: number;
   text: string;
   tone?: 'info' | 'success' | 'warn';
 }
@@ -25,6 +28,7 @@ export interface HudSnapshot {
   floorLabel: string;
   dayLabel: string;
   clockLabel: string;
+  cameraModeLabel?: string;
   level: number;
   xpRatio: number; // 0..1
   cash: number;
@@ -50,6 +54,8 @@ export interface HudCallbacks {
   onSprintChange?: (sprinting: boolean) => void;
 }
 
+export type CafeHudCallbacks = HudCallbacks;
+
 const SVG_ICONS: Record<HudOrderKind | 'coin' | 'clock' | 'star' | 'seat' | 'orders' | 'pop' | 'mult', string> = {
   coin: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" fill="#FACC15" stroke="#170C07" stroke-width="2.2"/><circle cx="12" cy="12" r="6" stroke="#B45309" stroke-width="1.6"/><path d="M12 7.5v9M9.8 10c0-1 1-1.6 2.2-1.6s2.2.6 2.2 1.6-1 1.5-2.2 1.8-2.2.8-2.2 1.8 1 1.6 2.2 1.6 2.2-.6 2.2-1.6" stroke="#78350F" stroke-width="1.8" stroke-linecap="round"/></svg>`,
   clock: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" fill="#FFFDF7" stroke="#170C07" stroke-width="2.2"/><path d="M12 7v5.3l3.5 2.1" stroke="#EA580C" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -60,14 +66,63 @@ const SVG_ICONS: Record<HudOrderKind | 'coin' | 'clock' | 'star' | 'seat' | 'ord
   mult: `<svg viewBox="0 0 24 24" fill="none"><path d="M13 2L5 13h6l-1 9 9-12h-6l0-8z" fill="#38BDF8" stroke="#0C4A6E" stroke-width="2" stroke-linejoin="round"/></svg>`,
   coffee: `<svg viewBox="0 0 24 24" fill="none"><path d="M5 10h11v5a4 4 0 01-4 4H9a4 4 0 01-4-4v-5z" fill="#D97706" stroke="#170C07" stroke-width="2"/><path d="M16 11.5h2a2.5 2.5 0 010 5h-2" stroke="#170C07" stroke-width="2"/></svg>`,
   burger: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 11a8 8 0 0116 0H4z" fill="#F59E0B" stroke="#170C07" stroke-width="2"/><rect x="3" y="12.5" width="18" height="3" rx="1.5" fill="#4ADE80" stroke="#170C07" stroke-width="1.6"/><rect x="4" y="16" width="16" height="3.5" rx="1.7" fill="#D97706" stroke="#170C07" stroke-width="1.8"/></svg>`,
+  fries: `<svg viewBox="0 0 24 24" fill="none"><path d="M7.5 11L7 5.5M10.5 11V4.5M13.5 11V5.2M16.5 11L17 6" stroke="#FACC15" stroke-width="2.6" stroke-linecap="round"/><path d="M5.5 10.5h13l-1.6 9.5H7.1l-1.6-9.5z" fill="#EF4444" stroke="#170C07" stroke-width="2" stroke-linejoin="round"/></svg>`,
+  combo: `<svg viewBox="0 0 24 24" fill="none"><path d="M3.5 13a6 5 0 0112 0z" fill="#F59E0B" stroke="#170C07" stroke-width="1.8"/><rect x="3" y="13" width="13" height="2.6" rx="1" fill="#4ADE80" stroke="#170C07" stroke-width="1.2"/><rect x="3.5" y="15.8" width="12" height="2.8" rx="1.2" fill="#D97706" stroke="#170C07" stroke-width="1.5"/><path d="M16 9h5l-.8 9.4h-3.4L16 9z" fill="#EF4444" stroke="#170C07" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   pastry: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 17l3-8h10l3 8H4z" fill="#FDE68A" stroke="#170C07" stroke-width="2" stroke-linejoin="round"/><path d="M7 9c1.5-2.5 8.5-2.5 10 0" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round"/></svg>`,
   drink: `<svg viewBox="0 0 24 24" fill="none"><path d="M7 7h10l-1.3 12H8.3L7 7z" fill="#7DD3FC" stroke="#170C07" stroke-width="2" stroke-linejoin="round"/><path d="M12 7l2.5-4" stroke="#170C07" stroke-width="2" stroke-linecap="round"/></svg>`,
 };
 
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function getOrderKind(type: OrderTicketType): HudOrderKind {
+  if (type === 'burger' || type === 'fries' || type === 'combo') return type;
+  return 'coffee';
+}
+
+function formatHeldLabel(snapshot: CafeHudSnapshot): string | null {
+  switch (snapshot.heldItem) {
+    case 'raw_patty':
+      return 'Raw Patty';
+    case 'bun':
+      return 'Brioche Bun';
+    case 'wrapper':
+      return 'Wrapper';
+    case 'cooked_patty':
+      return `Patty (${snapshot.heldQuality})`;
+    case 'fries_basket':
+      return 'Fries Basket';
+    case 'coffee_cup':
+      return 'Coffee Cup';
+    case 'burnt_item':
+      return 'Burnt → Trash!';
+    case 'burger_tray':
+      return snapshot.heldTray
+        ? [
+            snapshot.heldTray.hasBurger ? `Burger (${snapshot.heldTray.quality})` : '',
+            snapshot.heldTray.hasFries ? 'Fries' : '',
+            snapshot.heldTray.hasCoffee ? 'Coffee' : '',
+          ]
+            .filter(Boolean)
+            .join(' + ')
+        : 'Order Tray';
+    default:
+      return null;
+  }
+}
+
 export class CafeHud {
   private readonly root: HTMLElement;
   private lastKey = '';
-  private lastToastText = '';
+  private lastToastKey = '';
+  private lastVisible: boolean | null = null;
+  private readonly seenTicketIds = new Set<number>();
 
   private readonly brandNameEl: HTMLElement;
   private readonly floorChipEl: HTMLElement;
@@ -80,6 +135,7 @@ export class CafeHud {
   private readonly seatsEl: HTMLElement;
   private readonly ordersEl: HTMLElement;
   private readonly warnEl: HTMLElement;
+  private readonly camBtn: HTMLButtonElement;
   private readonly heldEl: HTMLElement;
   private readonly ticketsEl: HTMLElement;
   private readonly toastEl: HTMLElement;
@@ -198,6 +254,7 @@ export class CafeHud {
     this.seatsEl = q('[data-r="seats"]');
     this.ordersEl = q('[data-r="orders"]');
     this.warnEl = q('[data-r="warn"]');
+    this.camBtn = q<HTMLButtonElement>('[data-act="cam"]');
     this.heldEl = q('[data-r="held"]');
     this.ticketsEl = q('[data-r="tickets"]');
     this.toastEl = q('[data-role="toast"]');
@@ -210,7 +267,7 @@ export class CafeHud {
     this.questTextEl = q('[data-role="quest-text"]');
 
     q('[data-act="end"]').addEventListener('click', callbacks.onEndDay);
-    q('[data-act="cam"]').addEventListener('click', callbacks.onToggleCamera);
+    this.camBtn.addEventListener('click', callbacks.onToggleCamera);
     q('[data-act="pc"]').addEventListener('click', callbacks.onOpenOfficePc);
     q('[data-act="interact"]').addEventListener('click', callbacks.onInteract);
     this.promptBtn.addEventListener('click', callbacks.onInteract);
@@ -287,15 +344,97 @@ export class CafeHud {
     this.questBannerEl.hidden = false;
   }
 
+  public update(snapshot: CafeHudSnapshot): void {
+    const visible = snapshot.phase === 'playing';
+    if (visible !== this.lastVisible) {
+      this.lastVisible = visible;
+      this.root.hidden = !visible;
+    }
+    if (!visible) return;
+
+    this.render(this.toHudSnapshot(snapshot));
+  }
+
+  private toHudSnapshot(snapshot: CafeHudSnapshot): HudSnapshot {
+    const activeIds = new Set<number>();
+    for (const ticket of snapshot.activeTickets) {
+      activeIds.add(ticket.id);
+    }
+    for (const id of this.seenTicketIds) {
+      if (!activeIds.has(id)) {
+        this.seenTicketIds.delete(id);
+      }
+    }
+
+    const orders: HudOrderTicket[] = snapshot.activeTickets.slice(0, 4).map((ticket) => {
+      const isNew = !this.seenTicketIds.has(ticket.id);
+      this.seenTicketIds.add(ticket.id);
+      const itemName =
+        ticket.orderType === 'combo'
+          ? 'Combo Meal'
+          : ticket.orderType === 'burger'
+            ? 'Café Burger'
+            : ticket.orderType === 'fries'
+              ? 'Crispy Fries'
+              : ticket.drinkName || 'Coffee';
+
+      return {
+        id: String(ticket.id),
+        seatLabel: String(ticket.seatNumber),
+        itemName,
+        itemKind: getOrderKind(ticket.orderType),
+        patienceRatio:
+          ticket.maxPatience > 0 ? Math.max(0, Math.min(1, ticket.patience / ticket.maxPatience)) : 0,
+        isNew,
+      };
+    });
+
+    return {
+      cafeName: snapshot.cafeName,
+      floorLabel: snapshot.playerFloor === 2 ? 'F2' : 'F1',
+      dayLabel: `Day ${String(snapshot.dayNumber).padStart(2, '0')}`,
+      clockLabel: snapshot.clockLabel,
+      cameraModeLabel: snapshot.cameraMode === 'overview' ? 'V · Overview' : 'V · Follow',
+      level: snapshot.level,
+      xpRatio: snapshot.xpToNext > 0 ? Math.max(0, Math.min(1, snapshot.xp / snapshot.xpToNext)) : 0,
+      cash: snapshot.cash,
+      seatsUsed: snapshot.activeCustomers,
+      seatsTotal: snapshot.maxSeats,
+      activeOrders: snapshot.activeTickets.length,
+      popularity: snapshot.popularity,
+      multiplierLabel: `${snapshot.profitMultiplier.toFixed(2)}x`,
+      heldItemLabel: formatHeldLabel(snapshot),
+      heldBurnt: snapshot.heldItem === 'burnt_item',
+      lowStockWarning: snapshot.lowStockKeys.length > 0,
+      orders,
+      prompt: snapshot.prompt
+        ? {
+            key: snapshot.prompt.keyLabel,
+            title: snapshot.prompt.actionLabel,
+            subtitle: snapshot.prompt.detail,
+          }
+        : null,
+      toast: snapshot.toast
+        ? {
+            id: snapshot.toast.id,
+            text: snapshot.toast.text,
+            tone: snapshot.toast.tone,
+          }
+        : null,
+    };
+  }
+
   render(snap: HudSnapshot): void {
     const patienceBuckets = snap.orders
-      .map((o) => `${o.id}:${Math.round(o.patienceRatio * 10)}:${o.isNew ? 1 : 0}`)
+      .map((o) => `${o.id}:${Math.round(o.patienceRatio * 10)}`)
       .join('|');
     const key = [
       snap.cafeName,
       snap.floorLabel,
-      snap.cash,
+      snap.dayLabel,
       snap.clockLabel,
+      snap.cameraModeLabel ?? '',
+      snap.cash,
       snap.level,
       Math.round(snap.xpRatio * 100),
       snap.popularity,
@@ -316,6 +455,9 @@ export class CafeHud {
       this.floorChipEl.textContent = snap.floorLabel;
       this.cashEl.textContent = `$${snap.cash.toLocaleString()}`;
       this.clockEl.textContent = `${snap.dayLabel} · ${snap.clockLabel}`;
+      if (snap.cameraModeLabel) {
+        this.camBtn.textContent = snap.cameraModeLabel;
+      }
       this.levelEl.textContent = `Lv. ${snap.level}`;
       this.xpFillEl.style.width = `${Math.max(0, Math.min(100, snap.xpRatio * 100))}%`;
       this.popEl.textContent = String(snap.popularity);
@@ -341,18 +483,19 @@ export class CafeHud {
         this.promptBtn.hidden = true;
       }
 
-      this.ticketsEl.innerHTML = snap.orders
-        .slice(0, 4)
+      const visibleOrders = snap.orders.slice(0, 4);
+      this.ticketsEl.hidden = visibleOrders.length === 0;
+      this.ticketsEl.innerHTML = visibleOrders
         .map((o) => {
           const pct = Math.max(0, Math.min(100, o.patienceRatio * 100));
           const tone = pct < 30 ? ' tone-low' : pct < 60 ? ' tone-mid' : '';
           const fresh = o.isNew ? ' is-new' : '';
           return `
             <div class="order-card${tone}${fresh}">
-              <span class="order-seat">#${o.seatLabel}</span>
+              <span class="order-seat">#${escapeHtml(o.seatLabel)}</span>
               <span class="order-icon">${SVG_ICONS[o.itemKind]}</span>
               <div class="order-body">
-                <div class="order-title">${o.itemName}</div>
+                <div class="order-title">${escapeHtml(o.itemName)}</div>
                 <div class="order-patience"><span style="width:${pct.toFixed(0)}%"></span></div>
               </div>
             </div>
@@ -364,8 +507,9 @@ export class CafeHud {
     if (snap.toast && snap.toast.text) {
       this.toastEl.hidden = false;
       this.toastEl.dataset.tone = snap.toast.tone ?? 'info';
-      if (snap.toast.text !== this.lastToastText) {
-        this.lastToastText = snap.toast.text;
+      const toastKey = snap.toast.id !== undefined ? `id:${snap.toast.id}` : snap.toast.text;
+      if (toastKey !== this.lastToastKey) {
+        this.lastToastKey = toastKey;
         this.toastTextEl.textContent = snap.toast.text;
         this.toastEl.classList.remove('is-pop');
         void this.toastEl.offsetWidth;
@@ -373,7 +517,7 @@ export class CafeHud {
       }
     } else {
       this.toastEl.hidden = true;
-      this.lastToastText = '';
+      this.lastToastKey = '';
     }
   }
 

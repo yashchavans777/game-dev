@@ -1,4 +1,4 @@
- import './style.css';
+import './style.css';
 import { CafeEngine } from './game/cafeEngine.ts';
 import { CafeStore } from './game/store.ts';
 import { createBusinessAdvisor } from './services/businessAdvisor.ts';

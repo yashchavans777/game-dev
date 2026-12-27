@@ -1,3 +1,4 @@
+import type { QuestHudState } from '../game/quests.ts';
 import type { CafeHudSnapshot, OrderTicketType } from '../game/types.ts';
 
 export type HudOrderKind = 'coffee' | 'burger' | 'fries' | 'combo' | 'pastry' | 'drink';
@@ -40,6 +41,7 @@ export interface HudSnapshot {
   heldItemLabel: string | null;
   heldBurnt?: boolean;
   lowStockWarning?: boolean;
+  activeQuest?: QuestHudState | null;
   orders: HudOrderTicket[];
   prompt: HudPrompt | null;
   toast: HudToast | null;
@@ -56,20 +58,50 @@ export interface HudCallbacks {
 
 export type CafeHudCallbacks = HudCallbacks;
 
-const SVG_ICONS: Record<HudOrderKind | 'coin' | 'clock' | 'star' | 'seat' | 'orders' | 'pop' | 'mult', string> = {
-  coin: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" fill="#FACC15" stroke="#170C07" stroke-width="2.2"/><circle cx="12" cy="12" r="6" stroke="#B45309" stroke-width="1.6"/><path d="M12 7.5v9M9.8 10c0-1 1-1.6 2.2-1.6s2.2.6 2.2 1.6-1 1.5-2.2 1.8-2.2.8-2.2 1.8 1 1.6 2.2 1.6 2.2-.6 2.2-1.6" stroke="#78350F" stroke-width="1.8" stroke-linecap="round"/></svg>`,
-  clock: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.5" fill="#FFFDF7" stroke="#170C07" stroke-width="2.2"/><path d="M12 7v5.3l3.5 2.1" stroke="#EA580C" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  star: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.1 6.4 20l1.1-6.2L3 9.6l6.2-.9L12 3z" fill="#FEF08A" stroke="#170C07" stroke-width="2" stroke-linejoin="round"/></svg>`,
-  seat: `<svg viewBox="0 0 24 24" fill="none"><rect x="5" y="5" width="14" height="9" rx="3.5" fill="#38BDF8" stroke="#0C4A6E" stroke-width="2"/><path d="M7 14v5M17 14v5M4 14h16" stroke="#0C4A6E" stroke-width="2.2" stroke-linecap="round"/></svg>`,
-  orders: `<svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="4" fill="#DCFCE7" stroke="#052E16" stroke-width="2"/><path d="M8 9h8M8 13h8M8 17h5" stroke="#15803D" stroke-width="2.2" stroke-linecap="round"/></svg>`,
-  pop: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 20s-7.5-4.8-7.5-10.3A4.2 4.2 0 0112 6.8a4.2 4.2 0 017.5 2.9C19.5 15.2 12 20 12 20z" fill="#FB7185" stroke="#4C0519" stroke-width="2" stroke-linejoin="round"/></svg>`,
-  mult: `<svg viewBox="0 0 24 24" fill="none"><path d="M13 2L5 13h6l-1 9 9-12h-6l0-8z" fill="#38BDF8" stroke="#0C4A6E" stroke-width="2" stroke-linejoin="round"/></svg>`,
-  coffee: `<svg viewBox="0 0 24 24" fill="none"><path d="M5 10h11v5a4 4 0 01-4 4H9a4 4 0 01-4-4v-5z" fill="#D97706" stroke="#170C07" stroke-width="2"/><path d="M16 11.5h2a2.5 2.5 0 010 5h-2" stroke="#170C07" stroke-width="2"/></svg>`,
-  burger: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 11a8 8 0 0116 0H4z" fill="#F59E0B" stroke="#170C07" stroke-width="2"/><rect x="3" y="12.5" width="18" height="3" rx="1.5" fill="#4ADE80" stroke="#170C07" stroke-width="1.6"/><rect x="4" y="16" width="16" height="3.5" rx="1.7" fill="#D97706" stroke="#170C07" stroke-width="1.8"/></svg>`,
-  fries: `<svg viewBox="0 0 24 24" fill="none"><path d="M7.5 11L7 5.5M10.5 11V4.5M13.5 11V5.2M16.5 11L17 6" stroke="#FACC15" stroke-width="2.6" stroke-linecap="round"/><path d="M5.5 10.5h13l-1.6 9.5H7.1l-1.6-9.5z" fill="#EF4444" stroke="#170C07" stroke-width="2" stroke-linejoin="round"/></svg>`,
-  combo: `<svg viewBox="0 0 24 24" fill="none"><path d="M3.5 13a6 5 0 0112 0z" fill="#F59E0B" stroke="#170C07" stroke-width="1.8"/><rect x="3" y="13" width="13" height="2.6" rx="1" fill="#4ADE80" stroke="#170C07" stroke-width="1.2"/><rect x="3.5" y="15.8" width="12" height="2.8" rx="1.2" fill="#D97706" stroke="#170C07" stroke-width="1.5"/><path d="M16 9h5l-.8 9.4h-3.4L16 9z" fill="#EF4444" stroke="#170C07" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
-  pastry: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 17l3-8h10l3 8H4z" fill="#FDE68A" stroke="#170C07" stroke-width="2" stroke-linejoin="round"/><path d="M7 9c1.5-2.5 8.5-2.5 10 0" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round"/></svg>`,
-  drink: `<svg viewBox="0 0 24 24" fill="none"><path d="M7 7h10l-1.3 12H8.3L7 7z" fill="#7DD3FC" stroke="#170C07" stroke-width="2" stroke-linejoin="round"/><path d="M12 7l2.5-4" stroke="#170C07" stroke-width="2" stroke-linecap="round"/></svg>`,
+const CHEF_AVATAR_SVG = `<svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+  <rect x="6" y="31" width="36" height="17" rx="10" fill="#0F766E" stroke="#0B1324" stroke-width="2.4"/>
+  <path d="M18 32l6 8 6-8" fill="#FFFDF7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M19 32h10v6l-5 4-5-4v-6z" fill="#FDE047" stroke="#0B1324" stroke-width="1.8" stroke-linejoin="round"/>
+  <circle cx="24" cy="23" r="9.5" fill="#F6C8A0" stroke="#0B1324" stroke-width="2.4"/>
+  <path d="M13 15c0-4.2 3.2-6.5 6.3-6.5 1.1-2.5 3.1-3.5 4.7-3.5s3.6 1 4.7 3.5c3.1 0 6.3 2.3 6.3 6.5 0 2-1 3.3-2.5 4h-17c-1.5-.7-2.5-2-2.5-4z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2.2" stroke-linejoin="round"/>
+  <rect x="15" y="15.5" width="18" height="3.8" rx="1.6" fill="#E2E8F0" stroke="#0B1324" stroke-width="1.8"/>
+  <circle cx="20.6" cy="23" r="1.5" fill="#0B1324"/>
+  <circle cx="27.4" cy="23" r="1.5" fill="#0B1324"/>
+  <path d="M20.8 27.3c1.8 1.5 4.6 1.5 6.4 0" stroke="#7C2D12" stroke-width="2" stroke-linecap="round"/>
+</svg>`;
+
+const SVG_ICONS: Record<
+  | HudOrderKind
+  | 'calendar'
+  | 'cash'
+  | 'star'
+  | 'seat'
+  | 'orders'
+  | 'pop'
+  | 'mult'
+  | 'endDay'
+  | 'camera'
+  | 'pc'
+  | 'warn',
+  string
+> = {
+  calendar: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3.5" fill="#FFFDF7" stroke="#0B1324" stroke-width="2.2"/><path d="M3 9.5h18" stroke="#0B1324" stroke-width="2.2"/><path d="M3.5 8.5A3 3 0 016.5 5.5h11a3 3 0 013 3v1h-17v-1z" fill="#EF4444"/><path d="M8 3v4M16 3v4" stroke="#0B1324" stroke-width="2.4" stroke-linecap="round"/><rect x="7" y="13" width="4" height="3.5" rx="0.9" fill="#3B82F6"/><rect x="13" y="13" width="4" height="3.5" rx="0.9" fill="#93C5FD"/></svg>`,
+  cash: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="3" fill="#DCFCE7" stroke="#0B1324" stroke-width="2.1"/><circle cx="12" cy="12" r="3.4" fill="#4ADE80" stroke="#0B1324" stroke-width="1.8"/><path d="M6 9.5h.01M18 14.5h.01" stroke="#0B1324" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  star: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.1 6.4 20l1.1-6.2L3 9.6l6.2-.9L12 3z" fill="#FEF08A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
+  seat: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="5" width="14" height="9" rx="3.2" fill="#38BDF8" stroke="#0B1324" stroke-width="2"/><path d="M7 14v5M17 14v5M4 14h16" stroke="#0B1324" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  orders: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5" fill="#DCFCE7" stroke="#0B1324" stroke-width="2"/><path d="M8 9h8M8 13h8M8 17h5" stroke="#15803D" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  pop: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 20s-7.5-4.8-7.5-10.3A4.2 4.2 0 0112 6.8a4.2 4.2 0 017.5 2.9C19.5 15.2 12 20 12 20z" fill="#FB7185" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
+  mult: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 2L5 13h6l-1 9 9-12h-6l0-8z" fill="#FACC15" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
+  endDay: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="13" r="4.6" fill="#FEF08A" stroke="#0B1324" stroke-width="1.9"/><path d="M4 17.5h16M7.5 20.5h9M12 4v2.5M6.2 7.2l1.6 1.6M17.8 7.2l-1.6 1.6" stroke="#FFFDF7" stroke-width="2.1" stroke-linecap="round"/></svg>`,
+  camera: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="6.5" width="18" height="12" rx="3" fill="#E0F2FE" stroke="#0B1324" stroke-width="2"/><circle cx="12" cy="12.5" r="3.2" fill="#38BDF8" stroke="#0B1324" stroke-width="1.8"/><path d="M8.5 6.5l1.2-2h4.6l1.2 2" fill="#E0F2FE" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
+  pc: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4.5" width="18" height="11.5" rx="2.5" fill="#BAE6FD" stroke="#0B1324" stroke-width="2"/><path d="M8 20h8M12 16v4" stroke="#FFFDF7" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  warn: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5L21 19H3L12 3.5z" fill="#FEF08A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M12 9.5v4.5M12 16.5h.01" stroke="#0B1324" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  coffee: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 10h11v5a4 4 0 01-4 4H9a4 4 0 01-4-4v-5z" fill="#D97706" stroke="#0B1324" stroke-width="2"/><path d="M16 11.5h2a2.5 2.5 0 010 5h-2" stroke="#0B1324" stroke-width="2"/></svg>`,
+  burger: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 11a8 8 0 0116 0H4z" fill="#F59E0B" stroke="#0B1324" stroke-width="2"/><rect x="3" y="12.5" width="18" height="3" rx="1.5" fill="#4ADE80" stroke="#0B1324" stroke-width="1.6"/><rect x="4" y="16" width="16" height="3.5" rx="1.7" fill="#D97706" stroke="#0B1324" stroke-width="1.8"/></svg>`,
+  fries: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7.5 11L7 5.5M10.5 11V4.5M13.5 11V5.2M16.5 11L17 6" stroke="#FACC15" stroke-width="2.6" stroke-linecap="round"/><path d="M5.5 10.5h13l-1.6 9.5H7.1l-1.6-9.5z" fill="#EF4444" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
+  combo: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3.5 13a6 5 0 0112 0z" fill="#F59E0B" stroke="#0B1324" stroke-width="1.8"/><rect x="3" y="13" width="13" height="2.6" rx="1" fill="#4ADE80" stroke="#0B1324" stroke-width="1.2"/><rect x="3.5" y="15.8" width="12" height="2.8" rx="1.2" fill="#D97706" stroke="#0B1324" stroke-width="1.5"/><path d="M16 9h5l-.8 9.4h-3.4L16 9z" fill="#EF4444" stroke="#0B1324" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+  pastry: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 17l3-8h10l3 8H4z" fill="#FDE68A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M7 9c1.5-2.5 8.5-2.5 10 0" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round"/></svg>`,
+  drink: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 7h10l-1.3 12H8.3L7 7z" fill="#7DD3FC" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M12 7l2.5-4" stroke="#0B1324" stroke-width="2" stroke-linecap="round"/></svg>`,
 };
 
 function escapeHtml(value: string): string {
@@ -119,23 +151,46 @@ function formatHeldLabel(snapshot: CafeHudSnapshot): string | null {
 
 export class CafeHud {
   private readonly root: HTMLElement;
-  private lastKey = '';
-  private lastToastKey = '';
-  private lastVisible: boolean | null = null;
   private readonly seenTicketIds = new Set<number>();
+
+  private lastVisible: boolean | null = null;
+  private lastBrand = '';
+  private lastFloor = '';
+  private lastDay = '';
+  private lastClock = '';
+  private lastLevel = -1;
+  private lastXpPct = -1;
+  private lastCash = Number.NaN;
+  private lastPop = -1;
+  private lastMult = '';
+  private lastSeats = '';
+  private lastOrders = -1;
+  private lastWarn: boolean | null = null;
+  private lastCamLabel = '';
+  private lastHeldKey = '';
+  private lastPromptKey = '';
+  private lastTicketsKey = '';
+  private lastToastKey = '';
+  private lastQuestKey = '';
+  private lastQuestStep = -1;
 
   private readonly brandNameEl: HTMLElement;
   private readonly floorChipEl: HTMLElement;
+  private readonly cashPillEl: HTMLElement;
   private readonly cashEl: HTMLElement;
+  private readonly scheduleEl: HTMLElement;
+  private readonly dayEl: HTMLElement;
   private readonly clockEl: HTMLElement;
   private readonly levelEl: HTMLElement;
   private readonly xpFillEl: HTMLElement;
   private readonly popEl: HTMLElement;
   private readonly multEl: HTMLElement;
   private readonly seatsEl: HTMLElement;
+  private readonly ordersPillEl: HTMLElement;
   private readonly ordersEl: HTMLElement;
   private readonly warnEl: HTMLElement;
   private readonly camBtn: HTMLButtonElement;
+  private readonly camLabelEl: HTMLElement;
   private readonly heldEl: HTMLElement;
   private readonly ticketsEl: HTMLElement;
   private readonly toastEl: HTMLElement;
@@ -146,6 +201,10 @@ export class CafeHud {
   private readonly promptSubEl: HTMLElement;
   private readonly questBannerEl: HTMLElement;
   private readonly questTextEl: HTMLElement;
+  private readonly questMetaEl: HTMLElement;
+  private readonly questFillEl: HTMLElement;
+  private readonly questCountEl: HTMLElement;
+  private readonly questRewardEl: HTMLElement;
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
     this.root = document.createElement('div');
@@ -154,28 +213,34 @@ export class CafeHud {
       <header class="hud-top">
         <div class="hud-left-stack">
           <div class="hud-row-primary">
-            <div class="pill-badge pill-brand" data-role="status-widget">
-              <span class="pill-icon">${SVG_ICONS.coffee}</span>
-              <span class="brand-name" data-r="brand">my cafe</span>
-              <span class="floor-chip" data-r="floor">F1</span>
+            <div class="pill-badge pill-schedule" data-role="status-widget">
+              <span class="pill-icon pill-icon-lg">${SVG_ICONS.calendar}</span>
+              <div class="schedule-body">
+                <div class="schedule-top">
+                  <span class="schedule-day" data-r="day">Day 1</span>
+                  <span class="schedule-sep" aria-hidden="true">·</span>
+                  <span class="schedule-clock" data-r="clock">09:00 AM</span>
+                </div>
+                <div class="schedule-xp-row">
+                  <span class="xp-level" data-r="level">Lv. 1</span>
+                  <div class="xp-gloss-track"><div class="xp-gloss-fill" data-r="xp"></div></div>
+                </div>
+              </div>
             </div>
+
             <div class="pill-badge pill-cash" data-hud="cash" data-role="cash-pill">
-              <span class="pill-icon">${SVG_ICONS.coin}</span>
+              <span class="pill-icon pill-icon-cash">${SVG_ICONS.cash}</span>
               <span class="pill-cash-val" data-role="cash" data-r="cash">$0</span>
+              <button type="button" class="cash-plus" disabled aria-label="Cash boost coming soon" title="Cash boost coming soon">+</button>
             </div>
           </div>
-          <div class="hud-row-secondary">
-            <div class="pill-badge pill-clock">
-              <span class="pill-icon">${SVG_ICONS.clock}</span>
-              <span class="pill-clock-val" data-r="clock">Day 01 · 09:00 AM</span>
-            </div>
-            <div class="pill-badge pill-xp">
-              <span class="pill-icon pill-icon-star">${SVG_ICONS.star}</span>
-              <span class="xp-level" data-r="level">Lv. 1</span>
-              <div class="xp-gloss-track"><div class="xp-gloss-fill" data-r="xp"></div></div>
-            </div>
-          </div>
-          <div class="hud-mini-stats">
+
+          <div class="hud-row-secondary hud-mini-stats">
+            <span class="mini-pill mini-brand">
+              <span class="mini-ico">${SVG_ICONS.coffee}</span>
+              <span class="brand-name" data-r="brand">Oak &amp; Ember Café</span>
+              <span class="floor-chip" data-r="floor">F1</span>
+            </span>
             <span class="mini-pill mini-pop">
               <span class="mini-ico">${SVG_ICONS.pop}</span>
               Pop <strong data-r="pop">0</strong>
@@ -188,7 +253,7 @@ export class CafeHud {
           </div>
         </div>
 
-        <div class="hud-cluster hud-right">
+        <div class="hud-cluster hud-right" aria-label="Café status and controls">
           <div class="pill-badge pill-stat pill-seats">
             <span class="pill-icon">${SVG_ICONS.seat}</span>
             <div class="pill-stat-copy"><small>Seats</small><strong data-r="seats">0/0</strong></div>
@@ -197,10 +262,22 @@ export class CafeHud {
             <span class="pill-icon">${SVG_ICONS.orders}</span>
             <div class="pill-stat-copy"><small>Orders</small><strong data-r="orders">0</strong></div>
           </div>
-          <span class="pill-warn" data-r="warn" hidden>Low Stock</span>
-          <button type="button" class="game-btn btn-end-day" data-act="end">End Day</button>
-          <button type="button" class="game-btn btn-cam" data-act="cam">V · Follow</button>
-          <button type="button" class="game-btn btn-pc" data-act="pc">Office PC</button>
+          <span class="pill-warn" data-r="warn" hidden>
+            <span class="warn-ico">${SVG_ICONS.warn}</span>
+            Low Stock
+          </span>
+          <button type="button" class="game-btn btn-end-day" data-act="end">
+            <span class="btn-ico">${SVG_ICONS.endDay}</span>
+            <span>End Day</span>
+          </button>
+          <button type="button" class="game-btn btn-cam" data-act="cam">
+            <span class="btn-ico">${SVG_ICONS.camera}</span>
+            <span data-r="cam-label">V · Follow</span>
+          </button>
+          <button type="button" class="game-btn btn-pc" data-act="pc">
+            <span class="btn-ico">${SVG_ICONS.pc}</span>
+            <span>Office PC</span>
+          </button>
         </div>
       </header>
 
@@ -209,12 +286,25 @@ export class CafeHud {
         <span data-role="toast-text"></span>
       </div>
 
-      <aside class="tickets-rail" data-role="tickets" data-r="tickets"></aside>
+      <div class="hud-right-rail">
+        <aside class="sim-quest-banner" data-role="quest-banner" hidden>
+          <div class="sim-quest-body">
+            <div class="sim-quest-line" data-role="quest-text"></div>
+            <div class="sim-quest-meta" data-role="quest-meta">
+              <div class="quest-progress-wrap">
+                <div class="quest-progress-track">
+                  <div class="quest-progress-fill" data-r="quest-fill"></div>
+                </div>
+                <span class="quest-count" data-r="quest-count">0 / 1</span>
+              </div>
+              <span class="quest-reward" data-r="quest-reward">+$25 · +20 XP</span>
+            </div>
+          </div>
+          <div class="sim-quest-avatar" aria-hidden="true">${CHEF_AVATAR_SVG}</div>
+        </aside>
 
-      <aside class="sim-quest-banner" data-role="quest-banner" hidden>
-        <div data-role="quest-text"></div>
-        <div class="sim-quest-avatar" aria-hidden="true">GM</div>
-      </aside>
+        <aside class="tickets-rail" data-role="tickets" data-r="tickets" hidden></aside>
+      </div>
 
       <button type="button" class="interact-prompt" data-role="prompt" data-r="prompt" hidden>
         <span class="prompt-key" data-r="prompt-key">E</span>
@@ -242,19 +332,29 @@ export class CafeHud {
     `;
     container.appendChild(this.root);
 
-    const q = <T extends HTMLElement>(sel: string) => this.root.querySelector<T>(sel)!;
+    const q = <T extends HTMLElement>(sel: string): T => {
+      const el = this.root.querySelector<T>(sel);
+      if (!el) throw new Error(`Missing HUD element: ${sel}`);
+      return el;
+    };
+
     this.brandNameEl = q('[data-r="brand"]');
     this.floorChipEl = q('[data-r="floor"]');
+    this.cashPillEl = q('[data-role="cash-pill"]');
     this.cashEl = q('[data-r="cash"]');
+    this.scheduleEl = q('[data-role="status-widget"]');
+    this.dayEl = q('[data-r="day"]');
     this.clockEl = q('[data-r="clock"]');
     this.levelEl = q('[data-r="level"]');
     this.xpFillEl = q('[data-r="xp"]');
     this.popEl = q('[data-r="pop"]');
     this.multEl = q('[data-r="mult"]');
     this.seatsEl = q('[data-r="seats"]');
+    this.ordersPillEl = q('[data-hud="orders"]');
     this.ordersEl = q('[data-r="orders"]');
     this.warnEl = q('[data-r="warn"]');
     this.camBtn = q<HTMLButtonElement>('[data-act="cam"]');
+    this.camLabelEl = q('[data-r="cam-label"]');
     this.heldEl = q('[data-r="held"]');
     this.ticketsEl = q('[data-r="tickets"]');
     this.toastEl = q('[data-role="toast"]');
@@ -265,6 +365,10 @@ export class CafeHud {
     this.promptSubEl = q('[data-r="prompt-sub"]');
     this.questBannerEl = q('[data-role="quest-banner"]');
     this.questTextEl = q('[data-role="quest-text"]');
+    this.questMetaEl = q('[data-role="quest-meta"]');
+    this.questFillEl = q('[data-r="quest-fill"]');
+    this.questCountEl = q('[data-r="quest-count"]');
+    this.questRewardEl = q('[data-r="quest-reward"]');
 
     q('[data-act="end"]').addEventListener('click', callbacks.onEndDay);
     this.camBtn.addEventListener('click', callbacks.onToggleCamera);
@@ -273,7 +377,7 @@ export class CafeHud {
     this.promptBtn.addEventListener('click', callbacks.onInteract);
 
     const sprintBtn = q<HTMLButtonElement>('[data-act="sprint"]');
-    const setSprint = (on: boolean) => callbacks.onSprintChange?.(on);
+    const setSprint = (on: boolean): void => callbacks.onSprintChange?.(on);
     sprintBtn.addEventListener('pointerdown', () => setSprint(true));
     sprintBtn.addEventListener('pointerup', () => setSprint(false));
     sprintBtn.addEventListener('pointercancel', () => setSprint(false));
@@ -290,7 +394,7 @@ export class CafeHud {
     let activeId: number | null = null;
     const radius = 34;
 
-    const update = (e: PointerEvent) => {
+    const update = (e: PointerEvent): void => {
       const rect = pad.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
@@ -305,7 +409,7 @@ export class CafeHud {
       onMove?.(dx / radius, dy / radius);
     };
 
-    const reset = () => {
+    const reset = (): void => {
       activeId = null;
       knob.style.transform = 'translate(-50%, -50%)';
       onMove?.(0, 0);
@@ -325,10 +429,17 @@ export class CafeHud {
     pad.addEventListener('pointercancel', reset);
   }
 
+  private triggerPop(el: HTMLElement): void {
+    el.classList.remove('is-pop');
+    void el.offsetWidth;
+    el.classList.add('is-pop');
+  }
+
   setQuestObjective(objectiveText: string | null, highlight?: string): void {
     if (!objectiveText) {
       this.questBannerEl.hidden = true;
       this.questTextEl.replaceChildren();
+      this.lastQuestKey = '';
       return;
     }
 
@@ -341,6 +452,7 @@ export class CafeHud {
       strong.appendChild(span);
     }
     this.questTextEl.replaceChildren(strong);
+    this.questMetaEl.hidden = true;
     this.questBannerEl.hidden = false;
   }
 
@@ -392,7 +504,7 @@ export class CafeHud {
     return {
       cafeName: snapshot.cafeName,
       floorLabel: snapshot.playerFloor === 2 ? 'F2' : 'F1',
-      dayLabel: `Day ${String(snapshot.dayNumber).padStart(2, '0')}`,
+      dayLabel: `Day ${snapshot.dayNumber}`,
       clockLabel: snapshot.clockLabel,
       cameraModeLabel: snapshot.cameraMode === 'overview' ? 'V · Overview' : 'V · Follow',
       level: snapshot.level,
@@ -406,6 +518,7 @@ export class CafeHud {
       heldItemLabel: formatHeldLabel(snapshot),
       heldBurnt: snapshot.heldItem === 'burnt_item',
       lowStockWarning: snapshot.lowStockKeys.length > 0,
+      activeQuest: snapshot.activeQuest,
       orders,
       prompt: snapshot.prompt
         ? {
@@ -425,55 +538,100 @@ export class CafeHud {
   }
 
   render(snap: HudSnapshot): void {
-    const patienceBuckets = snap.orders
-      .map((o) => `${o.id}:${Math.round(o.patienceRatio * 10)}`)
-      .join('|');
-    const key = [
-      snap.cafeName,
-      snap.floorLabel,
-      snap.dayLabel,
-      snap.clockLabel,
-      snap.cameraModeLabel ?? '',
-      snap.cash,
-      snap.level,
-      Math.round(snap.xpRatio * 100),
-      snap.popularity,
-      snap.multiplierLabel,
-      snap.seatsUsed,
-      snap.seatsTotal,
-      snap.activeOrders,
-      snap.heldItemLabel ?? '',
-      snap.heldBurnt ? 1 : 0,
-      snap.lowStockWarning ? 1 : 0,
-      snap.prompt ? `${snap.prompt.key}:${snap.prompt.title}:${snap.prompt.subtitle ?? ''}` : '',
-      patienceBuckets,
-    ].join('||');
-
-    if (key !== this.lastKey) {
-      this.lastKey = key;
+    if (snap.cafeName !== this.lastBrand) {
+      this.lastBrand = snap.cafeName;
       this.brandNameEl.textContent = snap.cafeName;
-      this.floorChipEl.textContent = snap.floorLabel;
-      this.cashEl.textContent = `$${snap.cash.toLocaleString()}`;
-      this.clockEl.textContent = `${snap.dayLabel} · ${snap.clockLabel}`;
-      if (snap.cameraModeLabel) {
-        this.camBtn.textContent = snap.cameraModeLabel;
-      }
-      this.levelEl.textContent = `Lv. ${snap.level}`;
-      this.xpFillEl.style.width = `${Math.max(0, Math.min(100, snap.xpRatio * 100))}%`;
-      this.popEl.textContent = String(snap.popularity);
-      this.multEl.textContent = snap.multiplierLabel;
-      this.seatsEl.textContent = `${snap.seatsUsed}/${snap.seatsTotal}`;
-      this.ordersEl.textContent = String(snap.activeOrders);
-      this.warnEl.hidden = !snap.lowStockWarning;
+      this.brandNameEl.title = snap.cafeName;
+    }
 
+    if (snap.floorLabel !== this.lastFloor) {
+      this.lastFloor = snap.floorLabel;
+      this.floorChipEl.textContent = snap.floorLabel;
+    }
+
+    if (snap.dayLabel !== this.lastDay) {
+      this.lastDay = snap.dayLabel;
+      this.dayEl.textContent = snap.dayLabel;
+    }
+
+    if (snap.clockLabel !== this.lastClock) {
+      this.lastClock = snap.clockLabel;
+      this.clockEl.textContent = snap.clockLabel;
+    }
+
+    if (snap.level !== this.lastLevel) {
+      const leveledUp = this.lastLevel > 0 && snap.level > this.lastLevel;
+      this.lastLevel = snap.level;
+      this.levelEl.textContent = `Lv. ${snap.level}`;
+      if (leveledUp) this.triggerPop(this.scheduleEl);
+    }
+
+    const xpPct = Math.max(0, Math.min(100, Math.round(snap.xpRatio * 100)));
+    if (xpPct !== this.lastXpPct) {
+      this.lastXpPct = xpPct;
+      this.xpFillEl.style.width = `${xpPct}%`;
+    }
+
+    if (snap.cash !== this.lastCash) {
+      const changed = !Number.isNaN(this.lastCash);
+      this.lastCash = snap.cash;
+      this.cashEl.textContent = `$${snap.cash.toLocaleString()}`;
+      if (changed) this.triggerPop(this.cashPillEl);
+    }
+
+    if (snap.popularity !== this.lastPop) {
+      this.lastPop = snap.popularity;
+      this.popEl.textContent = String(snap.popularity);
+    }
+
+    if (snap.multiplierLabel !== this.lastMult) {
+      this.lastMult = snap.multiplierLabel;
+      this.multEl.textContent = snap.multiplierLabel;
+    }
+
+    const seatsText = `${snap.seatsUsed}/${snap.seatsTotal}`;
+    if (seatsText !== this.lastSeats) {
+      this.lastSeats = seatsText;
+      this.seatsEl.textContent = seatsText;
+    }
+
+    if (snap.activeOrders !== this.lastOrders) {
+      const increased = this.lastOrders >= 0 && snap.activeOrders > this.lastOrders;
+      this.lastOrders = snap.activeOrders;
+      this.ordersEl.textContent = String(snap.activeOrders);
+      if (increased) this.triggerPop(this.ordersPillEl);
+    }
+
+    const hasWarn = Boolean(snap.lowStockWarning);
+    if (hasWarn !== this.lastWarn) {
+      this.lastWarn = hasWarn;
+      this.warnEl.hidden = !hasWarn;
+    }
+
+    const camLabel = snap.cameraModeLabel ?? 'V · Follow';
+    if (camLabel !== this.lastCamLabel) {
+      this.lastCamLabel = camLabel;
+      this.camLabelEl.textContent = camLabel;
+    }
+
+    const heldKey = `${snap.heldItemLabel ?? ''}:${snap.heldBurnt ? 1 : 0}`;
+    if (heldKey !== this.lastHeldKey) {
+      this.lastHeldKey = heldKey;
       if (snap.heldItemLabel) {
         this.heldEl.hidden = false;
         this.heldEl.textContent = `Holding: ${snap.heldItemLabel}`;
         this.heldEl.classList.toggle('is-burnt', Boolean(snap.heldBurnt));
+        this.triggerPop(this.heldEl);
       } else {
         this.heldEl.hidden = true;
       }
+    }
 
+    const promptKey = snap.prompt
+      ? `${snap.prompt.key}:${snap.prompt.title}:${snap.prompt.subtitle ?? ''}`
+      : '';
+    if (promptKey !== this.lastPromptKey) {
+      this.lastPromptKey = promptKey;
       if (snap.prompt) {
         this.promptBtn.hidden = false;
         this.promptKeyEl.textContent = snap.prompt.key;
@@ -482,8 +640,50 @@ export class CafeHud {
       } else {
         this.promptBtn.hidden = true;
       }
+    }
 
-      const visibleOrders = snap.orders.slice(0, 4);
+    if (snap.activeQuest !== undefined) {
+      const q = snap.activeQuest;
+      const questKey = q ? `${q.stepNumber}:${q.progress}:${q.target}` : 'none';
+      if (questKey !== this.lastQuestKey) {
+        this.lastQuestKey = questKey;
+        if (q) {
+          const strong = document.createElement('strong');
+          strong.append(document.createTextNode(`#${q.stepNumber}. ${q.textBefore} `));
+          const hi = document.createElement('span');
+          hi.className = 'sim-highlight';
+          hi.textContent = q.highlight;
+          strong.append(hi);
+          if (q.textAfter) {
+            strong.append(document.createTextNode(` ${q.textAfter}`));
+          }
+          this.questTextEl.replaceChildren(strong);
+
+          const pct = q.target > 0 ? Math.max(0, Math.min(100, (q.progress / q.target) * 100)) : 0;
+          this.questFillEl.style.width = `${pct.toFixed(0)}%`;
+          this.questCountEl.textContent = `${q.progress.toLocaleString()} / ${q.target.toLocaleString()}`;
+          this.questRewardEl.textContent = `+$${q.rewardCash.toLocaleString()} · +${q.rewardXp} XP`;
+          this.questMetaEl.hidden = false;
+          this.questBannerEl.hidden = false;
+
+          if (this.lastQuestStep > 0 && q.stepNumber > this.lastQuestStep) {
+            this.triggerPop(this.questBannerEl);
+          }
+          this.lastQuestStep = q.stepNumber;
+        } else {
+          this.questBannerEl.hidden = true;
+          this.questTextEl.replaceChildren();
+          this.lastQuestStep = -1;
+        }
+      }
+    }
+
+    const visibleOrders = snap.orders.slice(0, 4);
+    const ticketsKey = visibleOrders
+      .map((o) => `${o.id}:${Math.round(o.patienceRatio * 10)}`)
+      .join('|');
+    if (ticketsKey !== this.lastTicketsKey) {
+      this.lastTicketsKey = ticketsKey;
       this.ticketsEl.hidden = visibleOrders.length === 0;
       this.ticketsEl.innerHTML = visibleOrders
         .map((o) => {
@@ -505,17 +705,18 @@ export class CafeHud {
     }
 
     if (snap.toast && snap.toast.text) {
-      this.toastEl.hidden = false;
-      this.toastEl.dataset.tone = snap.toast.tone ?? 'info';
-      const toastKey = snap.toast.id !== undefined ? `id:${snap.toast.id}` : snap.toast.text;
+      const toastKey =
+        snap.toast.id !== undefined
+          ? `id:${snap.toast.id}:${snap.toast.tone ?? 'info'}`
+          : `${snap.toast.tone ?? 'info'}:${snap.toast.text}`;
       if (toastKey !== this.lastToastKey) {
         this.lastToastKey = toastKey;
+        this.toastEl.hidden = false;
+        this.toastEl.dataset.tone = snap.toast.tone ?? 'info';
         this.toastTextEl.textContent = snap.toast.text;
-        this.toastEl.classList.remove('is-pop');
-        void this.toastEl.offsetWidth;
-        this.toastEl.classList.add('is-pop');
+        this.triggerPop(this.toastEl);
       }
-    } else {
+    } else if (this.lastToastKey !== '') {
       this.toastEl.hidden = true;
       this.lastToastKey = '';
     }

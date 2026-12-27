@@ -38,6 +38,7 @@ function bootstrap(): void {
     if (store.phase !== 'playing' || store.daySummary || !pcModal) return;
     pcModal.open(store.getOfficePcData());
     engine?.setModalOpen(true);
+    store.recordOfficePcOpened();
     refreshInsight();
   };
 

@@ -8,6 +8,12 @@ import {
   STORAGE_KEY,
   ZONES,
 } from './constants.ts';
+import {
+  QUEST_LIST,
+  getQuestHudState,
+  type QuestDefinition,
+  type QuestProgressMetrics,
+} from './quests.ts';
 import type {
   AssemblyBoardState,
   CafeHudSnapshot,
@@ -266,6 +272,11 @@ export class CafeStore {
   private wageTimer = 0;
   private hasSavedRun = false;
   private brewingFlashTimer = 0;
+  private currentQuestIndex = 0;
+  private questOfficePcOpened = 0;
+  private questInventoryBought = 0;
+  private questDaysCompleted = 0;
+  private isCheckingQuests = false;
 
   constructor() {
     this.initFreshCollections();
@@ -388,8 +399,82 @@ export class CafeStore {
     return 100 + (this.level - 1) * 60;
   }
 
+  private getQuestMetrics(): QuestProgressMetrics {
+    return {
+      ordersServed: this.totalServed,
+      officePcOpened: this.questOfficePcOpened,
+      inventoryBought: this.questInventoryBought,
+      cafeStaffHired: this.cafeStaff.filter((s) => s.hired).length,
+      desksUnlocked: Math.max(0, this.unlockedDesks - 1),
+      officeWorkersHired: this.officeWorkers.length,
+      daysCompleted: this.questDaysCompleted,
+      cashEarned: Math.round(this.totalRevenue),
+      levelReached: this.level,
+    };
+  }
+
+  private checkQuestProgress(): boolean {
+    if (this.isCheckingQuests || this.currentQuestIndex >= QUEST_LIST.length) {
+      return false;
+    }
+
+    this.isCheckingQuests = true;
+    let completedCount = 0;
+    let totalCash = 0;
+    let totalXp = 0;
+    let lastCompleted: QuestDefinition | null = null;
+
+    try {
+      while (this.currentQuestIndex < QUEST_LIST.length) {
+        const quest = QUEST_LIST[this.currentQuestIndex];
+        const value = this.getQuestMetrics()[quest.metric];
+        if (value < quest.target) break;
+
+        this.currentQuestIndex += 1;
+        completedCount += 1;
+        totalCash += quest.rewardCash;
+        totalXp += quest.rewardXp;
+        lastCompleted = quest;
+
+        // Grant real wallet cash & XP without counting quest cash as café sales revenue.
+        this.cash += quest.rewardCash;
+        this.awardXp(quest.rewardXp);
+      }
+    } finally {
+      this.isCheckingQuests = false;
+    }
+
+    if (completedCount > 0 && lastCompleted) {
+      const doneSuffix =
+        this.currentQuestIndex >= QUEST_LIST.length ? ' All 25 quests complete!' : '';
+      if (completedCount === 1) {
+        this.pushToast(
+          `Quest #${lastCompleted.stepNumber} Complete! +$${lastCompleted.rewardCash} · +${lastCompleted.rewardXp} XP${doneSuffix}`,
+          'success',
+        );
+      } else {
+        this.pushToast(
+          `${completedCount} Quests Complete (to #${lastCompleted.stepNumber})! +$${totalCash} · +${totalXp} XP${doneSuffix}`,
+          'success',
+        );
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  public recordOfficePcOpened(): void {
+    if (this.phase !== 'playing') return;
+    this.questOfficePcOpened += 1;
+    this.checkQuestProgress();
+    this.save();
+    this.notify();
+  }
+
   public awardXp(amount: number): void {
     if (amount <= 0) return;
+    const prevLevel = this.level;
     this.xp += amount;
     this.dayStats.xpEarned += amount;
     while (this.xp >= this.getXpToNext()) {
@@ -398,6 +483,9 @@ export class CafeStore {
       this.cash += 25;
       this.dayStats.revenue += 25;
       this.pushToast(`Café reached Level ${this.level}! +$25 milestone bonus.`, 'success');
+    }
+    if (this.level > prevLevel && !this.isCheckingQuests) {
+      this.checkQuestProgress();
     }
   }
 
@@ -426,6 +514,10 @@ export class CafeStore {
       this.xp = 0;
       this.cleanliness = 100;
       this.unlockedDesks = 1;
+      this.currentQuestIndex = 0;
+      this.questOfficePcOpened = 0;
+      this.questInventoryBought = 0;
+      this.questDaysCompleted = 0;
       this.inventory = {
         cups: 28,
         coffeePowder: 24,
@@ -509,12 +601,14 @@ export class CafeStore {
     this.cash -= item.cost;
     this.dayStats.expenses += item.cost;
     this.inventory[key] = Math.min(item.maxCount, this.inventory[key] + item.packSize);
+    this.questInventoryBought += 1;
     this.pushToast(
       key === 'coffeeMachines'
         ? `Installed Espresso Machine #${this.inventory.coffeeMachines}! Brew speed up.`
         : `Restocked +${item.packSize} ${item.label}.`,
       'success',
     );
+    this.checkQuestProgress();
     this.save();
     this.notify();
     return true;
@@ -534,6 +628,7 @@ export class CafeStore {
     member.hired = true;
     member.active = true;
     this.pushToast(`Hired ${member.name} (${member.roleLabel}).`, 'success');
+    this.checkQuestProgress();
     this.save();
     this.notify();
     return true;
@@ -569,6 +664,7 @@ export class CafeStore {
     this.cash -= spot.unlockCost;
     this.unlockedDesks += 1;
     this.pushToast(`Unlocked ${spot.label} on Floor 2!`, 'success');
+    this.checkQuestProgress();
     this.save();
     this.notify();
     return true;
@@ -612,6 +708,7 @@ export class CafeStore {
       `Hired ${worker.name}: +${worker.popularityBonus} Pop, +${Math.round(worker.profitMultiplierBonus * 100)}% Profit!`,
       'success',
     );
+    this.checkQuestProgress();
     this.save();
     this.notify();
     return true;
@@ -678,10 +775,10 @@ export class CafeStore {
         return true;
       }
       if (this.heldItem === 'coffee_cup') {
-        this.deliverOrder(ready);
         this.heldItem = 'none';
         this.heldDrinkName = '';
         this.pushToast(`Served ${ready.drinkName}!`, 'success');
+        this.deliverOrder(ready);
         this.notify();
         return true;
       }
@@ -1231,6 +1328,7 @@ export class CafeStore {
       `Seat #${seatId + 1} served (${quality})! +$${baseEarned}${tip > 0 ? ` + $${tip} tip` : ''} · +${xpGain} XP`,
       quality === 'good' ? 'success' : 'warn',
     );
+    this.checkQuestProgress();
     this.save();
     this.notify();
     return true;
@@ -1238,6 +1336,8 @@ export class CafeStore {
 
   public endDayNow(): void {
     if (this.daySummary) return;
+    this.questDaysCompleted += 1;
+    this.checkQuestProgress();
     this.daySummary = {
       dayNumber: this.dayNumber,
       ordersServed: this.dayStats.ordersServed,
@@ -1686,6 +1786,7 @@ export class CafeStore {
     this.dayStats.tips += tip;
     this.dayStats.revenue += earned + tip;
     this.awardXp(15);
+    this.checkQuestProgress();
     this.save();
   }
 
@@ -1733,6 +1834,7 @@ export class CafeStore {
       playerFloor: this.playerFloor,
       toast: this.toast ? { ...this.toast } : null,
       lowStockKeys: this.getLowStockKeys(),
+      activeQuest: getQuestHudState(this.currentQuestIndex, this.getQuestMetrics()),
     };
   }
 
@@ -1778,6 +1880,12 @@ export class CafeStore {
         deskIndex: w.deskIndex,
         tier: w.tier,
       })),
+      questState: {
+        currentStepIndex: this.currentQuestIndex,
+        officePcOpened: this.questOfficePcOpened,
+        inventoryBought: this.questInventoryBought,
+        daysCompleted: this.questDaysCompleted,
+      },
     };
     safeWriteStorage(data);
   }
@@ -1870,6 +1978,21 @@ export class CafeStore {
           gender: def.gender,
         });
       }
+    }
+    if (data.questState) {
+      this.currentQuestIndex = clamp(
+        Math.floor(Number(data.questState.currentStepIndex) || 0),
+        0,
+        QUEST_LIST.length,
+      );
+      this.questOfficePcOpened = Math.max(0, Math.floor(Number(data.questState.officePcOpened) || 0));
+      this.questInventoryBought = Math.max(0, Math.floor(Number(data.questState.inventoryBought) || 0));
+      this.questDaysCompleted = Math.max(0, Math.floor(Number(data.questState.daysCompleted) || 0));
+    } else {
+      this.currentQuestIndex = 0;
+      this.questOfficePcOpened = 0;
+      this.questInventoryBought = 0;
+      this.questDaysCompleted = Math.max(0, this.dayNumber - 1);
     }
   }
 }

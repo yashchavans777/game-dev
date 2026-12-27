@@ -1,3 +1,5 @@
+import type { PersistedQuestData, QuestHudState } from './quests.ts';
+
 export type CharacterGender = 'male' | 'female';
 
 export type CameraMode = 'follow' | 'overview';
@@ -272,6 +274,7 @@ export interface PersistedCafeData {
   hiredCafeStaff: Partial<Record<CafeStaffRole, { hired: boolean; active: boolean }>>;
   unlockedDesks: number;
   officeWorkers: Array<{ deskIndex: number; tier: OfficeWorkerTier }>;
+  questState?: PersistedQuestData;
 }
 
 export interface CafeHudSnapshot {
@@ -313,6 +316,7 @@ export interface CafeHudSnapshot {
   playerFloor: 1 | 2;
   toast: CafeToast | null;
   lowStockKeys: InventoryKey[];
+  activeQuest: QuestHudState | null;
 }
 
 export interface OfficePcTabData {

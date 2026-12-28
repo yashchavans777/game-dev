@@ -76,19 +76,19 @@ export class CharacterRig {
 
     const skinMat = new THREE.MeshStandardMaterial({
       color: options.skinHex ?? 0xe8bc96,
-      roughness: 0.72,
+      roughness: 0.76,
     });
     const shirtMat = new THREE.MeshStandardMaterial({
       color: options.shirtHex,
-      roughness: 0.65,
+      roughness: 0.72,
     });
     const pantsMat = new THREE.MeshStandardMaterial({
       color: options.pantsHex ?? 0x1e293b,
-      roughness: 0.8,
+      roughness: 0.84,
     });
     const shoeMat = new THREE.MeshStandardMaterial({
       color: 0x111827,
-      roughness: 0.55,
+      roughness: 0.44,
     });
     const hairMat = new THREE.MeshStandardMaterial({
       color: options.hairHex ?? (options.gender === 'female' ? 0x3b2314 : 0x1f2937),
@@ -105,8 +105,11 @@ export class CharacterRig {
       new THREE.MeshBasicMaterial({
         color: 0x000000,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.26,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       }),
     );
     contactShadow.rotation.x = -Math.PI / 2;
@@ -324,15 +327,15 @@ export class CharacterRig {
     const cookedUndercooked = new THREE.MeshStandardMaterial({ color: 0xb86f5c, roughness: 0.78 });
     const cookedBurnt = new THREE.MeshStandardMaterial({ color: 0x1f1916, roughness: 0.92 });
     const trayDarkMat = new THREE.MeshStandardMaterial({ color: 0x0b1324, roughness: 0.45, metalness: 0.35 });
-    const trayMetalMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.24, metalness: 0.72 });
+    const trayMetalMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.26, metalness: 0.86 });
     const trayMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.48 });
     const friesMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.65 });
     const wrapperMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.85 });
     const cupMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
     const basketMetalMat = new THREE.MeshStandardMaterial({
       color: 0xcbd5e1,
-      roughness: 0.35,
-      metalness: 0.8,
+      roughness: 0.28,
+      metalness: 0.88,
     });
     const gripMat = new THREE.MeshStandardMaterial({ color: 0xc92a2a, roughness: 0.45 });
     const charMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.95 });

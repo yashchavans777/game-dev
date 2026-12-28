@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   CHECKOUT_BONUS_RATE,
   DELIVERY_CONFIG,
@@ -10,6 +11,7 @@ import {
   ZONES,
 } from './constants.ts';
 import { CollisionSystem } from './collision.ts';
+import { ProCameraController } from './cameraController.ts';
 import { CharacterRig } from './characterRig.ts';
 import { CookingRingOverlay } from './cookingRings.ts';
 import { FloatingTextManager } from '../ui/floatingText.ts';
@@ -349,6 +351,7 @@ function createTicketBadge(): {
     transparent: true,
     depthWrite: false,
     toneMapped: false,
+    fog: false,
   });
   const sprite = new THREE.Sprite(mat);
   sprite.position.set(0, TICKET_Y_OFFSET, 0);
@@ -604,8 +607,11 @@ export class CafeEngine {
   private lastPointerY = 0;
   private cameraYaw = 0;
   private cameraPitch = 0.28;
-  private readonly smoothCamPos = new THREE.Vector3(0, 5.5, 19.5);
-  private readonly smoothCamLook = new THREE.Vector3(0, 2.8, 4.0);
+  private cameraZoom = 1.0;
+  private playerRunning = false;
+  private readonly cameraController = new ProCameraController();
+  private readonly pmremGenerator: THREE.PMREMGenerator;
+  private readonly envRenderTarget: THREE.WebGLRenderTarget;
   private modalOpen = false;
 
   private readonly registerBeaconSprite: THREE.Sprite;
@@ -640,21 +646,30 @@ export class CafeEngine {
     const height = Math.max(240, container.clientHeight || window.innerHeight);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.04;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xcde2f5);
-    this.scene.fog = new THREE.Fog(0xcde2f5, 32, 78);
+    this.scene.background = new THREE.Color(0xd7e8f7);
+    this.scene.fog = new THREE.Fog(0xd7e8f7, 30, 82);
+
+    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    this.pmremGenerator.compileEquirectangularShader();
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = this.pmremGenerator.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
+    this.scene.environmentIntensity = 0.58;
+    roomEnv.dispose();
 
     this.camera = new THREE.PerspectiveCamera(52, width / height, 0.2, 120);
-    this.camera.position.copy(this.smoothCamPos);
-    this.camera.lookAt(this.smoothCamLook);
+    this.camera.position.set(0, 5.5, 19.5);
+    this.camera.lookAt(0, 2.8, 4.0);
 
     this.floatingText = new FloatingTextManager(container.parentElement ?? container);
     this.floatingText.setCamera(this.camera);
@@ -682,6 +697,7 @@ export class CafeEngine {
       transparent: true,
       depthWrite: false,
       toneMapped: false,
+      fog: false,
       opacity: 0,
     });
     this.registerBeaconSprite = new THREE.Sprite(this.registerBeaconMat);
@@ -826,39 +842,33 @@ export class CafeEngine {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0xfff6e5, 0x6b5646, 0.92);
+    // Cool sky / warm ground bounce keeps shadows rich instead of flat gray
+    const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x7c634b, 0.85);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff1d6, 1.55);
-    sun.position.set(16, 26, 20);
+    const sun = new THREE.DirectionalLight(0xfff2dc, 2.05);
+    sun.position.set(14, 24, 18);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.near = 4;
-    sun.shadow.camera.far = 62;
-    sun.shadow.camera.left = -15;
-    sun.shadow.camera.right = 15;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.radius = 2.6;
+    sun.shadow.camera.near = 6;
+    sun.shadow.camera.far = 58;
+    sun.shadow.camera.left = -13;
+    sun.shadow.camera.right = 13;
     sun.shadow.camera.top = 15;
     sun.shadow.camera.bottom = -15;
-    sun.shadow.bias = -0.0008;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.025;
     this.scene.add(sun);
 
-    // Warm interior café lights
-    const counterLight = new THREE.PointLight(0xffd099, 18, 16, 1.5);
-    counterLight.position.set(-1.0, 3.2, -0.5);
+    // Keep dynamic point lights minimal (2 here + 1 over the hot kitchen line = 3 total)
+    const counterLight = new THREE.PointLight(0xffd7a8, 12, 18, 1.6);
+    counterLight.position.set(-0.4, 3.3, 1.8);
     this.scene.add(counterLight);
 
-    const seatingLight = new THREE.PointLight(0xffe1b5, 14, 15, 1.5);
-    seatingLight.position.set(2.5, 3.3, 5.2);
-    this.scene.add(seatingLight);
-
-    // Upstairs office lights
-    const officeLight = new THREE.PointLight(0xfff4df, 18, 18, 1.4);
-    officeLight.position.set(2.5, 7.2, -4.8);
+    const officeLight = new THREE.PointLight(0xfff4e0, 14, 17, 1.5);
+    officeLight.position.set(2.4, 7.2, -4.6);
     this.scene.add(officeLight);
-
-    const pcGlow = new THREE.PointLight(0x7dd3fc, 6, 6, 1.6);
-    pcGlow.position.set(ZONES.officePc.x, WORLD.floor2Y + 1.55, ZONES.officePc.z + 0.45);
-    this.scene.add(pcGlow);
   }
 
   private bindEvents(): void {
@@ -868,6 +878,7 @@ export class CafeEngine {
 
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('wheel', this.handleWheel, { passive: false });
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('contextmenu', this.handleContextMenu);
@@ -923,7 +934,13 @@ export class CafeEngine {
     this.lastPointerY = e.clientY;
 
     this.cameraYaw -= dx * 0.0055;
-    this.cameraPitch = Math.max(0.14, Math.min(0.72, this.cameraPitch + dy * 0.0038));
+    this.cameraPitch = Math.max(0.16, Math.min(0.78, this.cameraPitch + dy * 0.0038));
+  };
+
+  private readonly handleWheel = (e: WheelEvent): void => {
+    if (this.store.phase !== 'playing' || this.modalOpen) return;
+    e.preventDefault();
+    this.cameraZoom = Math.max(0.78, Math.min(1.38, this.cameraZoom + e.deltaY * 0.0008));
   };
 
   private readonly handlePointerUp = (): void => {
@@ -945,6 +962,7 @@ export class CafeEngine {
     if (this.store.phase === 'playing' && !this.modalOpen && !this.store.daySummary) {
       this.updatePlayer(dt);
     } else {
+      this.playerRunning = false;
       this.playerRig.update(dt, 'idle');
     }
 
@@ -1031,6 +1049,7 @@ export class CafeEngine {
 
     const hasMove = forward !== 0 || strafe !== 0;
     const isRunning = hasMove && (this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight'));
+    this.playerRunning = isRunning;
 
     if (this.playerWorkTimer > 0) {
       this.playerWorkTimer = Math.max(0, this.playerWorkTimer - dt);
@@ -1080,48 +1099,50 @@ export class CafeEngine {
   }
 
   private updateCamera(dt: number): void {
-    const desiredPos = new THREE.Vector3();
-    const desiredLook = new THREE.Vector3();
+    const px = this.playerPos.x;
+    const pz = this.playerPos.z;
+    const playerFloor: 1 | 2 = this.playerPos.y > WORLD.floor2Y - 1.2 ? 2 : 1;
+    const promptId = this.store.prompt?.id;
 
-    if (this.store.phase === 'start') {
-      // Framing hero storefront shot showcasing wood-slat facade + custom Café Name sign
-      const sway = Math.sin(this.elapsed * 0.28) * 3.8;
-      desiredPos.set(sway, 6.4, 21.5);
-      desiredLook.set(0, 3.6, 4.0);
-    } else if (this.store.cameraMode === 'overview') {
-      desiredPos.set(this.playerPos.x * 0.28 + 1.2, 18.8, 22.8);
-      desiredLook.set(this.playerPos.x * 0.25, 2.0, -0.6);
-    } else {
-      // Free Fire-style smooth damped third-person follow camera
-      const dist = 6.2;
-      const shoulderOffset = 0.65;
-      const heightOffset = 1.65;
+    const nearStation =
+      playerFloor === 1 &&
+      (promptId === 'fryer' ||
+        promptId === 'grill' ||
+        promptId === 'espresso' ||
+        promptId === 'assembly' ||
+        promptId === 'register' ||
+        promptId === 'counter' ||
+        promptId === 'prep-rack' ||
+        promptId === 'trash' ||
+        Math.hypot(px - ZONES.counterFront.x, pz - ZONES.counterFront.z) <= 2.3 ||
+        Math.hypot(px - ZONES.counterBehind.x, pz - ZONES.counterBehind.z) <= 2.3 ||
+        Math.hypot(px - ZONES.espressoStation.x, pz - ZONES.espressoStation.z) <= 2.4 ||
+        Math.hypot(px - ZONES.assemblyStation.x, pz - ZONES.assemblyStation.z) <= 2.4 ||
+        Math.hypot(px - KITCHEN_SLOT_COORDS['fryer-1'].x, pz - KITCHEN_SLOT_COORDS['fryer-1'].z) <= 2.4 ||
+        Math.hypot(px - KITCHEN_SLOT_COORDS['fryer-2'].x, pz - KITCHEN_SLOT_COORDS['fryer-2'].z) <= 2.4 ||
+        Math.hypot(px - KITCHEN_SLOT_COORDS['grill-1'].x, pz - KITCHEN_SLOT_COORDS['grill-1'].z) <= 2.4 ||
+        Math.hypot(px - KITCHEN_SLOT_COORDS['grill-2'].x, pz - KITCHEN_SLOT_COORDS['grill-2'].z) <= 2.4);
 
-      const rightX = Math.cos(this.cameraYaw);
-      const rightZ = -Math.sin(this.cameraYaw);
+    const nearDeliverySpot =
+      Math.hypot(px - DELIVERY_CONFIG.spot.x, pz - DELIVERY_CONFIG.spot.z) <=
+      DELIVERY_CONFIG.pickupRadius + 1.6;
 
-      desiredPos.set(
-        this.playerPos.x + Math.sin(this.cameraYaw) * Math.cos(this.cameraPitch) * dist + rightX * shoulderOffset,
-        this.playerPos.y + heightOffset + Math.sin(this.cameraPitch) * dist,
-        this.playerPos.z + Math.cos(this.cameraYaw) * Math.cos(this.cameraPitch) * dist + rightZ * shoulderOffset,
-      );
-
-      // Keep camera gently within view bounds so it doesn't dip below floor
-      desiredPos.y = Math.max(this.playerPos.y + 1.4, desiredPos.y);
-
-      desiredLook.set(
-        this.playerPos.x + rightX * 0.35,
-        this.playerPos.y + 1.45,
-        this.playerPos.z + rightZ * 0.35,
-      );
-    }
-
-    const blend = 1 - Math.exp(-7.5 * dt);
-    this.smoothCamPos.lerp(desiredPos, blend);
-    this.smoothCamLook.lerp(desiredLook, blend);
-
-    this.camera.position.copy(this.smoothCamPos);
-    this.camera.lookAt(this.smoothCamLook);
+    this.cameraController.update(this.camera, {
+      dt,
+      phase: this.store.phase,
+      mode: this.store.cameraMode,
+      elapsed: this.elapsed,
+      playerPos: this.playerPos,
+      playerFloor,
+      yaw: this.cameraYaw,
+      pitch: this.cameraPitch,
+      zoom: this.cameraZoom,
+      isRunning: this.playerRunning,
+      isCarryingTray: this.store.carriedItems.length > 0,
+      isCarryingBox: this.store.heldBox !== null,
+      nearStation,
+      nearDeliverySpot,
+    });
   }
 
   private syncDynamicWorld(dt: number): void {
@@ -1767,6 +1788,7 @@ export class CafeEngine {
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.floatingText.destroy();
     this.cookingRings.dispose();
@@ -1788,6 +1810,9 @@ export class CafeEngine {
     this.scene.remove(this.world.root);
     this.world.dispose();
     this.playerRig.dispose();
+    this.scene.environment = null;
+    this.envRenderTarget.dispose();
+    this.pmremGenerator.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

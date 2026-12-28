@@ -67,21 +67,25 @@ export function buildCafeWorld(
   const woodFloorTex = createWoodFloorTexture();
   const officeFloorTex = createOfficeFloorTexture();
 
-  const floor1Mat = new THREE.MeshStandardMaterial({ map: woodFloorTex, roughness: 0.72, metalness: 0.04 });
-  const floor2Mat = new THREE.MeshStandardMaterial({ map: officeFloorTex, roughness: 0.85, metalness: 0.05 });
-  const plasterMat = new THREE.MeshStandardMaterial({ color: 0xf1e8dc, roughness: 0.88 });
+  const floor1Mat = new THREE.MeshStandardMaterial({ map: woodFloorTex, roughness: 0.42, metalness: 0.04 });
+  const floor2Mat = new THREE.MeshStandardMaterial({ map: officeFloorTex, roughness: 0.82, metalness: 0.02 });
+  const plasterMat = new THREE.MeshStandardMaterial({ color: 0xf1e8dc, roughness: 0.9, metalness: 0 });
   const accentWallMat = new THREE.MeshStandardMaterial({ color: 0x2f241d, roughness: 0.82 });
-  const slatWoodMat = new THREE.MeshStandardMaterial({ color: 0x8f5b34, roughness: 0.62 });
-  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x4b2e1b, roughness: 0.56 });
-  const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf8f6f2, roughness: 0.28, metalness: 0.08 });
-  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.65 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdbe4ee, roughness: 0.22, metalness: 0.85 });
+  const slatWoodMat = new THREE.MeshStandardMaterial({ color: 0x8f5b34, roughness: 0.68, metalness: 0 });
+  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x4b2e1b, roughness: 0.66, metalness: 0 });
+  const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf8f6f2, roughness: 0.28, metalness: 0.04 });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.34, metalness: 0.78 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdbe4ee, roughness: 0.26, metalness: 0.92 });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xdbeafe,
+    color: 0xe6f2ff,
     transparent: true,
-    opacity: 0.26,
-    roughness: 0.08,
-    metalness: 0.1,
+    opacity: 0.22,
+    roughness: 0.06,
+    metalness: 0.08,
+    ior: 1.5,
+    reflectivity: 0.85,
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.08,
     side: THREE.DoubleSide,
   });
   const warmFabricMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.9 });
@@ -92,14 +96,14 @@ export function buildCafeWorld(
   const lampGlowMat = new THREE.MeshStandardMaterial({
     color: 0xfff0cc,
     emissive: 0xffb85c,
-    emissiveIntensity: 1.5,
+    emissiveIntensity: 1.35,
     roughness: 0.3,
   });
 
   // ---- Exterior ground & sidewalk ----
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(90, 90),
-    new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.96 }),
+    new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.94, metalness: 0 }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.06;
@@ -108,7 +112,7 @@ export function buildCafeWorld(
 
   const sidewalk = new THREE.Mesh(
     new THREE.BoxGeometry(28, 0.12, 5.5),
-    new THREE.MeshStandardMaterial({ color: 0xc7c2b9, roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ color: 0xc7c2b9, roughness: 0.88, metalness: 0 }),
   );
   sidewalk.position.set(0, -0.05, 11.75);
   sidewalk.receiveShadow = true;
@@ -691,6 +695,8 @@ export function buildCafeWorld(
     transparent: true,
     opacity: 0.96,
     depthWrite: false,
+    toneMapped: false,
+    fog: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -710,6 +716,8 @@ export function buildCafeWorld(
     transparent: true,
     opacity: 0.86,
     depthWrite: false,
+    toneMapped: false,
+    fog: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -740,8 +748,8 @@ export function buildCafeWorld(
     DELIVERY_CONFIG.boxWidth * 0.66,
     DELIVERY_CONFIG.boxHeight * 0.58,
   );
-  const boxBodyMat = new THREE.MeshStandardMaterial({ color: 0xc48a4f, roughness: 0.82 });
-  const boxTapeMat = new THREE.MeshStandardMaterial({ color: 0xf0d29b, roughness: 0.55 });
+  const boxBodyMat = new THREE.MeshStandardMaterial({ color: 0xc48a4f, roughness: 0.86, metalness: 0 });
+  const boxTapeMat = new THREE.MeshStandardMaterial({ color: 0xf0d29b, roughness: 0.58, metalness: 0 });
 
   const boxLabelTextures = new Map<InventoryKey, THREE.CanvasTexture>();
   for (const key of Object.keys(INVENTORY_SHORT_LABELS) as InventoryKey[]) {
@@ -787,13 +795,15 @@ export function buildCafeWorld(
   const beaconGlowMat = new THREE.SpriteMaterial({
     map: beaconGlowTex,
     transparent: true,
-    opacity: 0.84,
+    opacity: 0.45,
     depthWrite: false,
+    toneMapped: false,
+    fog: false,
     blending: THREE.AdditiveBlending,
   });
   const beaconGlow = new THREE.Sprite(beaconGlowMat);
-  beaconGlow.scale.set(2.6, 2.6, 1);
-  beaconGlow.position.y = 1.15;
+  beaconGlow.scale.set(2.05, 2.05, 1);
+  beaconGlow.position.y = 1.55;
   const beaconArrowMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
     emissive: 0xf59e0b,
@@ -814,6 +824,8 @@ export function buildCafeWorld(
     opacity: 0.55,
     side: THREE.DoubleSide,
     depthWrite: false,
+    toneMapped: false,
+    fog: false,
     blending: THREE.AdditiveBlending,
   });
   const beaconRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.75, 32), beaconRingMat);
@@ -944,11 +956,11 @@ export function buildCafeWorld(
 
       if (beaconGroup.visible) {
         beaconArrow.position.y = 2.25 + Math.sin(elapsed * 2.8) * 0.12;
-        const glowPulse = 0.78 + Math.sin(elapsed * 3.6) * 0.18;
+        const glowPulse = 0.42 + Math.sin(elapsed * 3.6) * 0.14;
         beaconGlowMat.opacity = glowPulse;
-        const glowSize = 2.45 + Math.sin(elapsed * 3.6) * 0.22;
+        const glowSize = 2.0 + Math.sin(elapsed * 3.6) * 0.18;
         beaconGlow.scale.set(glowSize, glowSize, 1);
-        beaconRingMat.opacity = 0.34 + (0.5 + 0.5 * Math.sin(elapsed * 2.6)) * 0.38;
+        beaconRingMat.opacity = 0.34 + (0.5 + 0.5 * Math.sin(elapsed * 2.6)) * 0.34;
         const ringScale = 1 + ((elapsed * 0.85) % 1) * 0.42;
         beaconRing.scale.setScalar(ringScale);
       }
@@ -996,11 +1008,15 @@ function createEspressoMachine(chromeMat: THREE.Material, darkMat: THREE.Materia
   const g = new THREE.Group();
   const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.16, 0.62), darkMat);
   base.position.y = 0.08;
+  base.castShadow = true;
+  base.receiveShadow = true;
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.56, 0.52), chromeMat);
   body.position.set(0, 0.42, -0.04);
   body.castShadow = true;
+  body.receiveShadow = true;
   const topTray = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.06, 0.44), darkMat);
   topTray.position.set(0, 0.72, -0.04);
+  topTray.receiveShadow = true;
   const headL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.16, 10), darkMat);
   headL.position.set(-0.22, 0.36, 0.24);
   const headR = headL.clone();
@@ -1026,6 +1042,7 @@ function createStockCrate(
   );
   box.position.y = 0.275;
   box.castShadow = true;
+  box.receiveShadow = true;
   const tag = new THREE.Mesh(
     new THREE.PlaneGeometry(0.62, 0.18),
     new THREE.MeshBasicMaterial({ map: createWoodSlatLabelTexture(label) }),
@@ -1072,8 +1089,11 @@ function createSeatingFurniture(
 
   const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, spot.tableY, 10), metalMat);
   leg.position.set(spot.tableX, spot.tableY / 2, spot.tableZ);
+  leg.castShadow = true;
   const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.06, 12), metalMat);
   foot.position.set(spot.tableX, 0.03, spot.tableZ);
+  foot.castShadow = true;
+  foot.receiveShadow = true;
   g.add(leg, foot);
 
   // Chair / Booth / Armchair / Barstool
@@ -1085,35 +1105,50 @@ function createSeatingFurniture(
   if (spot.style === 'booth') {
     const seat = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 0.58), chairMat);
     seat.position.set(0, 0.21, -0.05);
+    seat.castShadow = true;
+    seat.receiveShadow = true;
     const back = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.92, 0.16), chairMat);
     back.position.set(0, 0.56, -0.28);
+    back.castShadow = true;
+    back.receiveShadow = true;
     const cushion = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.1, 0.48), creamMat);
     cushion.position.set(0, 0.46, -0.03);
-    seat.castShadow = true;
-    back.castShadow = true;
+    cushion.receiveShadow = true;
     chair.add(seat, back, cushion);
   } else if (spot.style === 'lounge') {
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.38, 0.72), chairMat);
     base.position.set(0, 0.24, 0);
+    base.castShadow = true;
+    base.receiveShadow = true;
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.65, 0.18), chairMat);
     back.position.set(0, 0.62, -0.28);
+    back.castShadow = true;
+    back.receiveShadow = true;
     const armL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.68), chairMat);
     armL.position.set(-0.34, 0.52, 0);
+    armL.castShadow = true;
+    armL.receiveShadow = true;
     const armR = armL.clone();
     armR.position.x = 0.34;
-    base.castShadow = true;
     chair.add(base, back, armL, armR);
   } else if (spot.style === 'bar') {
     const stoolTop = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.08, 12), warmFabricMat);
     stoolTop.position.set(0, 0.64, 0);
+    stoolTop.castShadow = true;
+    stoolTop.receiveShadow = true;
     const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.64, 8), metalMat);
     stem.position.set(0, 0.32, 0);
+    stem.castShadow = true;
     chair.add(stoolTop, stem);
   } else {
     const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.48), chairMat);
     seat.position.set(0, 0.46, 0);
+    seat.castShadow = true;
+    seat.receiveShadow = true;
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.44, 0.07), chairMat);
     back.position.set(0, 0.7, -0.22);
+    back.castShadow = true;
+    back.receiveShadow = true;
     for (const lx of [-0.2, 0.2]) {
       for (const lz of [-0.2, 0.2]) {
         const cl = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.46, 6), metalMat);
@@ -1226,13 +1261,21 @@ function createTallPlant(
   const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.56, 12), potMat);
   pot.position.y = 0.28;
   pot.castShadow = true;
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.9, 8), new THREE.MeshStandardMaterial({ color: 0x5c3a21 }));
+  pot.receiveShadow = true;
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.07, 0.9, 8),
+    new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 }),
+  );
   trunk.position.y = 0.85;
+  trunk.castShadow = true;
   const foliageA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 0), leafMat);
   foliageA.position.set(0, 1.4, 0);
   foliageA.castShadow = true;
+  foliageA.receiveShadow = true;
   const foliageB = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), leafMat);
   foliageB.position.set(0.22, 1.72, 0.12);
+  foliageB.castShadow = true;
+  foliageB.receiveShadow = true;
   g.add(pot, trunk, foliageA, foliageB);
   return g;
 }
@@ -1249,9 +1292,12 @@ function createPlanter(
   const box = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.62, 0.68), woodMat);
   box.position.y = 0.31;
   box.castShadow = true;
+  box.receiveShadow = true;
   const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), leafMat);
   bush.position.set(-0.35, 0.78, 0);
   bush.scale.set(1.2, 0.85, 0.8);
+  bush.castShadow = true;
+  bush.receiveShadow = true;
   const bush2 = bush.clone();
   bush2.position.x = 0.35;
   g.add(box, bush, bush2);

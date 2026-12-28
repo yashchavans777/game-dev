@@ -67,13 +67,13 @@ export function buildKitchenStations(
   });
   const griddleMat = new THREE.MeshStandardMaterial({
     color: 0x26292e,
-    roughness: 0.55,
-    metalness: 0.55,
+    roughness: 0.36,
+    metalness: 0.72,
   });
   const wireMat = new THREE.MeshStandardMaterial({
     color: 0xd1d5db,
-    roughness: 0.35,
-    metalness: 0.85,
+    roughness: 0.28,
+    metalness: 0.9,
   });
   const steamMat = new THREE.MeshBasicMaterial({
     color: 0xfff5e4,
@@ -98,7 +98,7 @@ export function buildKitchenStations(
   kitchenSign.position.set(-0.7, 2.75, -8.88);
   root.add(kitchenSign);
 
-  const lineLight = new THREE.PointLight(0xffe1b5, 12, 12, 1.5);
+  const lineLight = new THREE.PointLight(0xffe1b5, 10, 11, 1.6);
   lineLight.position.set(-0.8, 3.15, -7.25);
   root.add(lineLight);
 
@@ -109,6 +109,8 @@ export function buildKitchenStations(
   prepRackBase.receiveShadow = true;
   const prepRackTop = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.08, 1.0), marbleMat);
   prepRackTop.position.set(-5.55, 0.96, -8.32);
+  prepRackTop.castShadow = true;
+  prepRackTop.receiveShadow = true;
   // Display props: raw patties tray, bun pile, wrapper stack
   const rackPatty = new THREE.Mesh(
     new THREE.CylinderGeometry(0.16, 0.16, 0.08, 12),
@@ -132,10 +134,11 @@ export function buildKitchenStations(
   const binGroup = new THREE.Group();
   const binBody = new THREE.Mesh(
     new THREE.BoxGeometry(0.68, 0.92, 0.68),
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.45 }),
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.55 }),
   );
   binBody.position.set(-4.45, 0.46, -8.28);
   binBody.castShadow = true;
+  binBody.receiveShadow = true;
   const binLid = new THREE.Mesh(
     new THREE.BoxGeometry(0.74, 0.1, 0.72),
     new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.42 }),
@@ -213,6 +216,7 @@ export function buildKitchenStations(
   asmBase.receiveShadow = true;
   const asmTop = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.1, 1.15), marbleMat);
   asmTop.position.set(2.4, 1.0, -8.32);
+  asmTop.castShadow = true;
   asmTop.receiveShadow = true;
   root.add(asmBase, asmTop);
 

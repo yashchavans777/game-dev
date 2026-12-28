@@ -251,6 +251,7 @@ export class CookingRingOverlay {
         depthWrite: false,
         depthTest: false,
         toneMapped: false,
+        fog: false,
       });
       const sprite = new THREE.Sprite(material);
       sprite.position.set(target.x, target.y, target.z);

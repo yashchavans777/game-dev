@@ -25,30 +25,325 @@ interface CustomerVisual {
   ticketSprite: THREE.Sprite;
   ticketCtx: CanvasRenderingContext2D;
   ticketTex: THREE.CanvasTexture;
+  ticketMat: THREE.SpriteMaterial;
   lastTicketKey: string;
+  displayOpacity: number;
+  displayScale: number;
+  patienceRatio: number;
+}
+
+const TICKET_CANVAS_W = 256;
+const TICKET_CANVAS_H = 128;
+// Compact 2:1 pill (~35% smaller than the old 1.22 x 0.61 oversized ticket)
+const TICKET_BASE_W = 0.8;
+const TICKET_BASE_H = 0.4;
+const TICKET_Y_OFFSET = 2.36;
+const TICKET_OUTLINE = '#0b1324';
+const TICKET_FAR_OPACITY = 0.42;
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function mixChannel(a: number, b: number, t: number): number {
+  return Math.round(a + (b - a) * t);
+}
+
+function patienceColor(ratio: number): string {
+  const r = Math.max(0, Math.min(1, ratio));
+  if (r >= 0.5) {
+    // amber #f59e0b -> green #22c55e
+    const t = (r - 0.5) / 0.5;
+    return `rgb(${mixChannel(245, 34, t)}, ${mixChannel(158, 197, t)}, ${mixChannel(11, 94, t)})`;
+  }
+  // red #ef4444 -> amber #f59e0b
+  const t = r / 0.5;
+  return `rgb(${mixChannel(239, 245, t)}, ${mixChannel(68, 158, t)}, ${mixChannel(68, 11, t)})`;
+}
+
+function traceSpeechBubble(ctx: CanvasRenderingContext2D): void {
+  const x = 8;
+  const y = 4;
+  const w = 240;
+  const h = 98;
+  const r = 26;
+  const bottom = y + h;
+
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, bottom - r);
+  ctx.quadraticCurveTo(x + w, bottom, x + w - r, bottom);
+  ctx.lineTo(88, bottom);
+  ctx.lineTo(70, 121);
+  ctx.lineTo(58, bottom);
+  ctx.lineTo(x + r, bottom);
+  ctx.quadraticCurveTo(x, bottom, x, bottom - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawCoffeeIcon(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // Steam
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-5, -13);
+  ctx.bezierCurveTo(-8, -16, -2, -18, -5, -21);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(4, -13);
+  ctx.bezierCurveTo(1, -16, 7, -18, 4, -21);
+  ctx.stroke();
+
+  // Handle
+  ctx.strokeStyle = TICKET_OUTLINE;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(10, 2, 6, -Math.PI * 0.45, Math.PI * 0.45);
+  ctx.stroke();
+
+  // Saucer
+  ctx.fillStyle = '#ffffff';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(-15, 9, 30, 4.5, 2.2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Cup body
+  const cupPath = () => {
+    ctx.beginPath();
+    ctx.moveTo(-11, -6);
+    ctx.lineTo(11, -6);
+    ctx.lineTo(8.5, 8.5);
+    ctx.quadraticCurveTo(8, 10.5, 6, 10.5);
+    ctx.lineTo(-6, 10.5);
+    ctx.quadraticCurveTo(-8, 10.5, -8.5, 8.5);
+    ctx.closePath();
+  };
+  cupPath();
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.stroke();
+
+  // Warm coffee sleeve
+  ctx.save();
+  cupPath();
+  ctx.clip();
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(-12, -1, 24, 6);
+  ctx.restore();
+  cupPath();
+  ctx.stroke();
+
+  // Lid
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.roundRect(-12, -10, 24, 4.5, 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawBurgerIcon(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = TICKET_OUTLINE;
+  ctx.lineWidth = 2.4;
+
+  // Bottom bun
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath();
+  ctx.roundRect(-13, 6, 26, 7.5, 3.8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Patty
+  ctx.fillStyle = '#7c2d12';
+  ctx.beginPath();
+  ctx.roundRect(-14.5, 1.5, 29, 5.5, 2.7);
+  ctx.fill();
+  ctx.stroke();
+
+  // Cheese
+  ctx.fillStyle = '#fde047';
+  ctx.beginPath();
+  ctx.moveTo(-13, 0);
+  ctx.lineTo(13, 0);
+  ctx.lineTo(8, 4.5);
+  ctx.lineTo(-8, 4.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Lettuce ruffle
+  ctx.fillStyle = '#22c55e';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(-14.5, -2.5);
+  ctx.quadraticCurveTo(-10.5, -5.5, -7, -2);
+  ctx.quadraticCurveTo(-3.5, -5.5, 0, -2);
+  ctx.quadraticCurveTo(3.5, -5.5, 7, -2);
+  ctx.quadraticCurveTo(10.5, -5.5, 14.5, -2.5);
+  ctx.lineTo(13, 1.2);
+  ctx.lineTo(-13, 1.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Top bun dome
+  ctx.fillStyle = '#f59e0b';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(-14, -3);
+  ctx.bezierCurveTo(-14, -16, 14, -16, 14, -3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Sesame seeds
+  ctx.fillStyle = '#fffbeb';
+  ctx.beginPath();
+  ctx.ellipse(-6, -8, 1.8, 1, -0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(0.5, -10.5, 1.8, 1, 0.15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(6.5, -7.5, 1.8, 1, 0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawFriesIcon(ctx: CanvasRenderingContext2D): void {
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = TICKET_OUTLINE;
+  ctx.lineWidth = 2;
+
+  // Golden fries sticking out of the carton
+  const sticks: ReadonlyArray<readonly [number, number, number]> = [
+    [-9, -12, -0.14],
+    [-3.5, -16, 0.04],
+    [2, -14.5, 0.1],
+    [7.5, -11.5, -0.04],
+  ];
+  for (const [x, y, rot] of sticks) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.roundRect(-2.3, -6, 4.6, 20, 1.4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Red carton
+  ctx.fillStyle = '#ef4444';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(-12, 0);
+  ctx.lineTo(12, 0);
+  ctx.lineTo(9, 15);
+  ctx.lineTo(-9, 15);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Carton shine stripe
+  ctx.fillStyle = '#fde047';
+  ctx.beginPath();
+  ctx.roundRect(-8.5, 6, 17, 3.2, 1.6);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawOrderIcon(
+  ctx: CanvasRenderingContext2D,
+  order: CustomerOrder,
+): void {
+  const cx = 41;
+  const cy = 44;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  if (order.orderType === 'combo') {
+    ctx.save();
+    ctx.translate(-7.5, 2.5);
+    ctx.scale(0.64, 0.64);
+    drawBurgerIcon(ctx);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(9, 1.5);
+    ctx.scale(0.66, 0.66);
+    drawFriesIcon(ctx);
+    ctx.restore();
+  } else if (order.orderType === 'burger') {
+    ctx.scale(0.95, 0.95);
+    drawBurgerIcon(ctx);
+  } else if (order.orderType === 'fries') {
+    ctx.scale(0.95, 0.95);
+    drawFriesIcon(ctx);
+  } else {
+    ctx.scale(0.95, 0.95);
+    drawCoffeeIcon(ctx);
+  }
+
+  ctx.restore();
+}
+
+function getOrderShortLabel(order: CustomerOrder): string {
+  if (order.orderType === 'combo') return 'Combo';
+  if (order.orderType === 'burger') return 'Burger';
+  if (order.orderType === 'fries') return 'Fries';
+  const drink = order.drinkName.trim() || 'Coffee';
+  return drink.charAt(0).toUpperCase() + drink.slice(1);
 }
 
 function createTicketBadge(): {
   sprite: THREE.Sprite;
   ctx: CanvasRenderingContext2D;
   tex: THREE.CanvasTexture;
+  mat: THREE.SpriteMaterial;
 } {
   const canvas = document.createElement('canvas');
-  canvas.width = 192;
-  canvas.height = 96;
+  canvas.width = TICKET_CANVAS_W;
+  canvas.height = TICKET_CANVAS_H;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Could not initialize 2D context for seat ticket sprite.');
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }),
-  );
-  sprite.position.set(0, 2.38, 0);
-  sprite.scale.set(1.22, 0.61, 1);
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.position.set(0, TICKET_Y_OFFSET, 0);
+  sprite.scale.set(TICKET_BASE_W, TICKET_BASE_H, 1);
   sprite.visible = false;
-  return { sprite, ctx, tex };
+  return { sprite, ctx, tex, mat };
 }
 
 function drawSeatTicket(
@@ -56,42 +351,123 @@ function drawSeatTicket(
   tex: THREE.CanvasTexture,
   order: CustomerOrder,
 ): void {
-  ctx.clearRect(0, 0, 192, 96);
-  const ratio = Math.max(0, Math.min(1, order.patience / order.maxPatience));
-  const barColor = ratio > 0.5 ? '#34d399' : ratio > 0.25 ? '#f59e0b' : '#ef4444';
+  const W = TICKET_CANVAS_W;
+  const H = TICKET_CANVAS_H;
+  ctx.clearRect(0, 0, W, H);
 
-  ctx.fillStyle = 'rgba(20, 15, 12, 0.9)';
-  ctx.beginPath();
-  ctx.roundRect(8, 8, 176, 80, 16);
+  const ratio = Math.max(0, Math.min(1, order.patience / Math.max(order.maxPatience, 0.001)));
+
+  // Drop shadow + glossy white pill with chunky dark outline
+  ctx.save();
+  ctx.shadowColor = 'rgba(11, 19, 36, 0.30)';
+  ctx.shadowBlur = 7;
+  ctx.shadowOffsetY = 4;
+  traceSpeechBubble(ctx);
+  const fillGrad = ctx.createLinearGradient(0, 4, 0, 102);
+  fillGrad.addColorStop(0, '#ffffff');
+  fillGrad.addColorStop(0.62, '#f8fbff');
+  fillGrad.addColorStop(1, '#e2edfb');
+  ctx.fillStyle = fillGrad;
   ctx.fill();
-  ctx.strokeStyle = barColor;
-  ctx.lineWidth = 4;
-  ctx.stroke();
+  ctx.restore();
 
-  ctx.fillStyle = '#f5c27b';
-  ctx.font = '800 28px ui-monospace, monospace';
+  ctx.save();
+  ctx.lineJoin = 'round';
+  traceSpeechBubble(ctx);
+  ctx.strokeStyle = TICKET_OUTLINE;
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.restore();
+
+  // Clip to pill for gloss + inner effects
+  ctx.save();
+  traceSpeechBubble(ctx);
+  ctx.clip();
+  const gloss = ctx.createLinearGradient(0, 4, 0, 52);
+  gloss.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+  gloss.addColorStop(0.55, 'rgba(255, 255, 255, 0.18)');
+  gloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = gloss;
+  ctx.beginPath();
+  ctx.ellipse(128, 10, 132, 34, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(44, 18);
+  ctx.quadraticCurveTo(128, 10, 212, 18);
+  ctx.stroke();
+  ctx.restore();
+
+  // Left icon badge
+  const badgeFill =
+    order.orderType === 'coffee'
+      ? '#e0f2fe'
+      : order.orderType === 'fries'
+        ? '#fef3c7'
+        : order.orderType === 'combo'
+          ? '#fce7f3'
+          : '#ffedd5';
+  ctx.save();
+  ctx.fillStyle = badgeFill;
+  ctx.strokeStyle = 'rgba(11, 19, 36, 0.16)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(19, 22, 44, 44, 12);
+  ctx.fill();
+  ctx.stroke();
+  drawOrderIcon(ctx, order);
+  ctx.restore();
+
+  // Compact order text: "#3 Burger"
+  const text = `#${order.seatNumber} ${getOrderShortLabel(order)}`;
+  let fontSize = 25;
+  const fontFamily = '"Avenir Next", "Trebuchet MS", system-ui, sans-serif';
+  const maxTextW = 164;
+  ctx.font = `800 ${fontSize}px ${fontFamily}`;
+  while (fontSize > 17 && ctx.measureText(text).width > maxTextW) {
+    fontSize -= 1;
+    ctx.font = `800 ${fontSize}px ${fontFamily}`;
+  }
+  ctx.fillStyle = TICKET_OUTLINE;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`#${order.seatNumber}`, 24, 38);
+  ctx.fillText(text, 72, 44, maxTextW);
 
-  const shortTag =
-    order.orderType === 'combo'
-      ? 'B+F+C'
-      : order.orderType === 'burger'
-        ? 'BURGER'
-        : order.orderType === 'fries'
-          ? 'FRIES'
-          : 'COFFEE';
-  ctx.fillStyle = '#fff8ee';
-  ctx.font = '700 22px system-ui, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.fillText(shortTag, 168, 38);
+  // Slim patience bar along bottom of pill
+  const barX = 24;
+  const barY = 81;
+  const barW = 208;
+  const barH = 9;
+  const barR = barH / 2;
+  const barColor = patienceColor(ratio);
 
-  // Patience bar
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.fillRect(24, 62, 144, 10);
-  ctx.fillStyle = barColor;
-  ctx.fillRect(24, 62, 144 * ratio, 10);
+  ctx.fillStyle = '#d7e2f0';
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, barR);
+  ctx.fill();
+
+  const fillW = barW * ratio;
+  if (fillW > 0.5) {
+    ctx.save();
+    ctx.fillStyle = barColor;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, Math.max(fillW, barH), barH, barR);
+    ctx.fill();
+    // Top gloss on the fill
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.beginPath();
+    ctx.roundRect(barX + 1.5, barY + 1, Math.max(fillW - 3, 1), barH * 0.4, 1.5);
+    ctx.fill();
+    ctx.restore();
+  }
+  // Crisp subtle inner border on track
+  ctx.strokeStyle = 'rgba(11, 19, 36, 0.14)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW, barH, barR);
+  ctx.stroke();
 
   tex.needsUpdate = true;
 }
@@ -108,6 +484,9 @@ export class CafeEngine {
   private readonly world: CafeWorldHandle;
   private readonly floatingText: FloatingTextManager;
   private readonly feedbackPos = new THREE.Vector3();
+  private readonly bubbleWorldPos = new THREE.Vector3();
+  private readonly bubbleNdc = new THREE.Vector3();
+  private readonly cameraForward = new THREE.Vector3();
 
   private playerRig: CharacterRig;
   private playerGenderBuilt: CharacterGender;
@@ -179,7 +558,7 @@ export class CafeEngine {
     this.scene.add(this.playerRig.root);
 
     this.initStaffRigs();
-    this.syncDynamicWorld();
+    this.syncDynamicWorld(1 / 60);
     this.bindEvents();
 
     this.rafId = requestAnimationFrame(this.loop);
@@ -409,7 +788,7 @@ export class CafeEngine {
     }
 
     this.updateCamera(dt);
-    this.syncDynamicWorld();
+    this.syncDynamicWorld(dt);
     this.updatePrompts();
 
     const pcNearby = this.store.prompt?.id === 'office-pc';
@@ -583,7 +962,7 @@ export class CafeEngine {
     this.camera.lookAt(this.smoothCamLook);
   }
 
-  private syncDynamicWorld(): void {
+  private syncDynamicWorld(dt: number): void {
     // Sync player 3D held prop
     this.playerRig.setHeldItem(
       this.store.heldItem,
@@ -654,6 +1033,13 @@ export class CafeEngine {
     }
 
     // Sync customer rigs & numbered order ticket sprites
+    this.camera.updateMatrixWorld();
+    this.camera.getWorldDirection(this.cameraForward);
+    const camX = this.camera.position.x;
+    const camY = this.camera.position.y;
+    const camZ = this.camera.position.z;
+    const opacityBlend = 1 - Math.exp(-11 * dt);
+    const scaleBlend = 1 - Math.exp(-9 * dt);
     const activeCustomerIds = new Set<number>();
     for (const customer of this.store.customers) {
       activeCustomerIds.add(customer.id);
@@ -679,7 +1065,11 @@ export class CafeEngine {
           ticketSprite: ticket.sprite,
           ticketCtx: ticket.ctx,
           ticketTex: ticket.tex,
+          ticketMat: ticket.mat,
           lastTicketKey: '',
+          displayOpacity: 1,
+          displayScale: 1,
+          patienceRatio: 1,
         };
         this.customerVisuals.set(customer.id, vis);
       }
@@ -690,15 +1080,80 @@ export class CafeEngine {
 
       const order = this.store.orders.find((o) => o.customerId === customer.id);
       if (order && (customer.state === 'ordering' || customer.state === 'waiting')) {
-        vis.ticketSprite.visible = true;
-        const pBucket = Math.round((order.patience / order.maxPatience) * 20);
-        const key = `${order.id}:${order.status}:${pBucket}`;
+        const rawRatio = order.patience / Math.max(order.maxPatience, 0.001);
+        const ratio = Math.max(0, Math.min(1, rawRatio));
+        vis.patienceRatio = ratio;
+
+        // Redraw canvas texture only when the order or a 5% patience band changes
+        const pBucket = Math.round(ratio * 20);
+        const key = `${order.id}:${order.orderType}:${order.seatNumber}:${order.status}:${pBucket}`;
         if (key !== vis.lastTicketKey) {
           vis.lastTicketKey = key;
           drawSeatTicket(vis.ticketCtx, vis.ticketTex, order);
         }
+
+        // Distance / behind-camera / center-screen visibility
+        this.bubbleWorldPos.set(customer.x, customer.y + TICKET_Y_OFFSET, customer.z);
+        const dx = this.bubbleWorldPos.x - camX;
+        const dy = this.bubbleWorldPos.y - camY;
+        const dz = this.bubbleWorldPos.z - camZ;
+        const dist = Math.hypot(dx, dy, dz);
+
+        let targetOpacity = 1;
+        let targetScale = 1;
+
+        // Far range: smoothly shrink and fade distant bubbles
+        if (dist > 10) {
+          const farT = smoothstep(10, 28, dist);
+          targetOpacity *= 1 + (TICKET_FAR_OPACITY - 1) * farT;
+          targetScale *= 1 + (0.68 - 1) * farT;
+        }
+
+        // Very close to camera (< ~2.8 units): fade out smoothly
+        if (dist < 2.8) {
+          const nearT = smoothstep(1.55, 2.8, dist);
+          targetOpacity *= nearT;
+          targetScale *= 0.72 + 0.28 * nearT;
+        }
+
+        // Behind or nearly behind the camera: fade out smoothly
+        if (dist > 0.0001) {
+          const facing = (dx * this.cameraForward.x + dy * this.cameraForward.y + dz * this.cameraForward.z) / dist;
+          if (facing <= 0) {
+            targetOpacity = 0;
+          } else if (facing < 0.16) {
+            targetOpacity *= smoothstep(0, 0.16, facing);
+          }
+        }
+
+        // Close center-screen protection so bubbles never cover the player view
+        if (dist < 6) {
+          this.bubbleNdc.copy(this.bubbleWorldPos).project(this.camera);
+          if (this.bubbleNdc.z > -1 && this.bubbleNdc.z < 1) {
+            const centerRadius = Math.hypot(this.bubbleNdc.x / 0.26, this.bubbleNdc.y / 0.34);
+            const centerClear = smoothstep(0.55, 1, centerRadius);
+            const nearBlend = 1 - smoothstep(3.8, 6, dist);
+            targetOpacity *= 1 + (centerClear - 1) * nearBlend;
+          }
+        }
+
+        vis.displayOpacity += (targetOpacity - vis.displayOpacity) * opacityBlend;
+        vis.displayScale += (targetScale - vis.displayScale) * scaleBlend;
+
+        const urgentPulse =
+          ratio < 0.25 ? 1 + Math.sin(this.elapsed * 10.5) * 0.035 : 1;
+        const finalScale = vis.displayScale * urgentPulse;
+        vis.ticketSprite.scale.set(
+          TICKET_BASE_W * finalScale,
+          TICKET_BASE_H * finalScale,
+          1,
+        );
+        vis.ticketMat.opacity = vis.displayOpacity;
+        vis.ticketSprite.visible = vis.displayOpacity > 0.015;
       } else {
         vis.ticketSprite.visible = false;
+        vis.displayOpacity = 1;
+        vis.displayScale = 1;
       }
 
       const orbMat = vis.statusOrb.material;
@@ -719,9 +1174,23 @@ export class CafeEngine {
     }
     for (const [id, vis] of this.customerVisuals.entries()) {
       if (!activeCustomerIds.has(id)) {
-        this.scene.remove(vis.rig.root);
+        this.disposeCustomerVisual(vis);
         this.customerVisuals.delete(id);
       }
+    }
+  }
+
+  private disposeCustomerVisual(vis: CustomerVisual): void {
+    this.scene.remove(vis.rig.root);
+    vis.ticketSprite.visible = false;
+    vis.ticketMat.dispose();
+    vis.ticketTex.dispose();
+    vis.statusOrb.geometry.dispose();
+    const orbMat = vis.statusOrb.material;
+    if (Array.isArray(orbMat)) {
+      for (const mat of orbMat) mat.dispose();
+    } else {
+      orbMat.dispose();
     }
   }
 
@@ -957,6 +1426,10 @@ export class CafeEngine {
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.floatingText.destroy();
+    for (const vis of this.customerVisuals.values()) {
+      this.disposeCustomerVisual(vis);
+    }
+    this.customerVisuals.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

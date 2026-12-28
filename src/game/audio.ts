@@ -270,6 +270,21 @@ export class CafeAudio {
       gain: 0.32,
     });
   }
+
+  public playWarningTick(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+    const t = ready.ctx.currentTime;
+    // Short urgent warning blip for the final ready window.
+    this.playTone(ready.ctx, ready.out, {
+      type: 'square',
+      freq: 880,
+      endFreq: 740,
+      start: t,
+      duration: 0.065,
+      gain: 0.14,
+    });
+  }
 }
 
 export const soundManager = new CafeAudio();

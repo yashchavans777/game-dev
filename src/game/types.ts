@@ -79,9 +79,18 @@ export interface InventoryState {
 
 export type CookingSlotState = 'idle' | 'cooking' | 'ready' | 'burnt';
 
+export type CookingPhase = 'idle' | 'cooking' | 'perfect' | 'warning' | 'burnt';
+
+export type CookedItemQuality = 'normal' | 'perfect' | 'burnt';
+
 export type CookingSlotId = 'fryer-1' | 'fryer-2' | 'grill-1' | 'grill-2';
 
 export type GrillQuality = 'raw' | 'undercooked' | 'good' | 'overcooked' | 'burnt';
+
+export interface EspressoDisplayState {
+  phase: CookingPhase;
+  progress: number;
+}
 
 export type HeldItemKind =
   | 'none'
@@ -100,6 +109,7 @@ export interface HeldTrayContents {
   hasCoffee: boolean;
   quality: GrillQuality;
   drinkName?: string;
+  perfect?: boolean;
 }
 
 export interface AssemblyBoardState {
@@ -107,8 +117,11 @@ export interface AssemblyBoardState {
   hasBun: boolean;
   hasPatty: boolean;
   pattyQuality: GrillQuality;
+  pattyPerfect: boolean;
   hasFries: boolean;
+  friesPerfect: boolean;
   hasCoffee: boolean;
+  coffeePerfect: boolean;
 }
 
 export interface CookingSlot {
@@ -125,6 +138,9 @@ export interface CookingSlot {
   isFlipped: boolean;
   sideBCook: number;
   quality: GrillQuality;
+  progress: number;
+  phase: CookingPhase;
+  itemQuality: CookedItemQuality;
 }
 
 export interface KitchenHoldingState {
@@ -320,10 +336,12 @@ export interface CafeHudSnapshot {
   kitchenHolding: KitchenHoldingState;
   heldItem: HeldItemKind;
   heldQuality: GrillQuality;
+  heldPerfect?: boolean;
   heldTray: HeldTrayContents | null;
   assemblyBoard: AssemblyBoardState;
   activeTickets: CustomerOrder[];
   cookingSlots: CookingSlot[];
+  espressoDisplay?: EspressoDisplayState;
   daySummary: DaySummary | null;
   cafeStaff: CafeStaffMember[];
   officeWorkers: OfficeWorker[];

@@ -41,6 +41,7 @@ export interface HudSnapshot {
   multiplierLabel: string;
   heldItemLabel: string | null;
   heldBurnt?: boolean;
+  heldPerfect?: boolean;
   lowStockWarning?: boolean;
   activeQuest?: QuestHudState | null;
   orders: HudOrderTicket[];
@@ -566,6 +567,7 @@ export class CafeHud {
       multiplierLabel: `${snapshot.profitMultiplier.toFixed(2)}x`,
       heldItemLabel: formatHeldLabel(snapshot),
       heldBurnt: snapshot.heldItem === 'burnt_item',
+      heldPerfect: Boolean(snapshot.heldPerfect) && snapshot.heldItem !== 'burnt_item',
       lowStockWarning: snapshot.lowStockKeys.length > 0,
       activeQuest: snapshot.activeQuest,
       orders,
@@ -673,13 +675,20 @@ export class CafeHud {
       this.camLabelEl.textContent = camLabel;
     }
 
-    const heldKey = `${snap.heldItemLabel ?? ''}:${snap.heldBurnt ? 1 : 0}`;
+    const heldKey = `${snap.heldItemLabel ?? ''}:${snap.heldBurnt ? 1 : 0}:${snap.heldPerfect ? 1 : 0}`;
     if (heldKey !== this.lastHeldKey) {
       this.lastHeldKey = heldKey;
       if (snap.heldItemLabel) {
         this.heldEl.hidden = false;
-        this.heldEl.textContent = `Holding: ${snap.heldItemLabel}`;
+        this.heldEl.replaceChildren(document.createTextNode(`Holding: ${snap.heldItemLabel}`));
+        if (snap.heldPerfect) {
+          const badge = document.createElement('span');
+          badge.className = 'held-perfect-badge';
+          badge.textContent = '★ Perfect';
+          this.heldEl.append(' ', badge);
+        }
         this.heldEl.classList.toggle('is-burnt', Boolean(snap.heldBurnt));
+        this.heldEl.classList.toggle('is-perfect', Boolean(snap.heldPerfect));
         this.triggerPop(this.heldEl);
       } else {
         this.heldEl.hidden = true;

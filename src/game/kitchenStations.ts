@@ -16,11 +16,6 @@ interface SlotVisual {
   friesMesh?: THREE.Mesh;
   pattyMesh?: THREE.Mesh;
   indicatorLed?: THREE.Mesh;
-  badgeSprite: THREE.Sprite;
-  badgeCanvas: HTMLCanvasElement;
-  badgeCtx: CanvasRenderingContext2D;
-  badgeTexture: THREE.CanvasTexture;
-  lastBadgeKey: string;
   puffs: Array<{ mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number }>;
   flipAnim: number;
   wasFlipped: boolean;
@@ -52,132 +47,6 @@ function createBadgeCanvas(): {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return { canvas, ctx, texture };
-}
-
-function drawProgressBadge(
-  ctx: CanvasRenderingContext2D,
-  texture: THREE.CanvasTexture,
-  slot: CookingSlot,
-): void {
-  const w = ctx.canvas.width;
-  const h = ctx.canvas.height;
-  const cx = w / 2;
-  const cy = h / 2;
-  const r = 64;
-
-  ctx.clearRect(0, 0, w, h);
-
-  ctx.fillStyle = 'rgba(20, 15, 12, 0.9)';
-  ctx.beginPath();
-  ctx.arc(cx, cy, r + 10, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = 'rgba(255, 245, 230, 0.16)';
-  ctx.lineWidth = 13;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  // Two-sided grill badge
-  if (slot.station === 'grill') {
-    const pct = Math.min(100, Math.round(slot.isFlipped ? slot.sideBCook : slot.sideACook));
-    const progress = Math.max(0, Math.min(1, pct / 100));
-    const ringColor =
-      slot.quality === 'burnt'
-        ? '#ef4444'
-        : slot.quality === 'overcooked'
-          ? '#f97316'
-          : slot.quality === 'good'
-            ? '#34d399'
-            : '#fbbf24';
-
-    ctx.strokeStyle = ringColor;
-    ctx.lineWidth = 13;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
-    ctx.stroke();
-
-    if (slot.quality === 'burnt') {
-      ctx.fillStyle = '#fecaca';
-      ctx.font = '800 28px system-ui, sans-serif';
-      ctx.fillText('BURNT', cx, cy - 10);
-      ctx.fillStyle = '#fca5a5';
-      ctx.font = '700 20px ui-monospace, monospace';
-      ctx.fillText('TRASH', cx, cy + 24);
-    } else if (!slot.isFlipped) {
-      ctx.fillStyle = slot.sideACook >= 68 ? '#fde68a' : '#fff8ee';
-      ctx.font = '800 28px system-ui, sans-serif';
-      ctx.fillText(slot.sideACook >= 68 ? 'FLIP!' : `A ${pct}%`, cx, cy - 10);
-      ctx.fillStyle = '#cbd5e1';
-      ctx.font = '700 20px ui-monospace, monospace';
-      ctx.fillText(slot.sideACook >= 25 ? '[E] FLIP' : 'SIDE A', cx, cy + 24);
-    } else {
-      ctx.fillStyle = slot.quality === 'good' ? '#d1fae5' : '#fff8ee';
-      ctx.font = '800 26px system-ui, sans-serif';
-      const label =
-        slot.quality === 'good'
-          ? 'GOOD'
-          : slot.quality === 'overcooked'
-            ? 'OVER'
-            : `B ${pct}%`;
-      ctx.fillText(label, cx, cy - 10);
-      ctx.fillStyle = slot.quality === 'good' ? '#6ee7b7' : '#fde68a';
-      ctx.font = '700 20px ui-monospace, monospace';
-      ctx.fillText(slot.sideBCook >= 25 ? '[E] TAKE' : 'SIDE B', cx, cy + 24);
-    }
-
-    texture.needsUpdate = true;
-    return;
-  }
-
-  // Twin fryer badge
-  if (slot.state === 'cooking') {
-    const progress = Math.max(0, Math.min(1, slot.elapsed / slot.duration));
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 13;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
-    ctx.stroke();
-
-    const left = Math.max(1, Math.ceil(slot.duration - slot.elapsed));
-    ctx.fillStyle = '#fff8ee';
-    ctx.font = '800 46px ui-monospace, monospace';
-    ctx.fillText(`${left}s`, cx, cy);
-  } else if (slot.state === 'ready') {
-    const burnRatio = Math.max(0, Math.min(1, slot.burnElapsed / slot.burnDuration));
-    ctx.strokeStyle = burnRatio > 0.65 ? '#f59e0b' : '#34d399';
-    ctx.lineWidth = 13;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.fillStyle = '#d1fae5';
-    ctx.font = '800 28px system-ui, sans-serif';
-    ctx.fillText('READY', cx, cy - 10);
-    ctx.fillStyle = '#6ee7b7';
-    ctx.font = '700 22px ui-monospace, monospace';
-    ctx.fillText('[E]', cx, cy + 24);
-  } else if (slot.state === 'burnt') {
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 13;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.fillStyle = '#fecaca';
-    ctx.font = '800 27px system-ui, sans-serif';
-    ctx.fillText('BURNT', cx, cy - 10);
-    ctx.fillStyle = '#fca5a5';
-    ctx.font = '700 20px ui-monospace, monospace';
-    ctx.fillText('TRASH', cx, cy + 24);
-  }
-
-  texture.needsUpdate = true;
 }
 
 export function buildKitchenStations(
@@ -419,21 +288,13 @@ export function buildKitchenStations(
 
   collision.addBox('kitchen-assembly', 1.25, 3.55, -8.9, -7.75, 0, 1.6);
 
-  // ---- Per-slot visuals & world-space progress badges ----
+  // ---- Per-slot visuals ----
   const slotVisuals = new Map<CookingSlotId, SlotVisual>();
   const slotIds: CookingSlotId[] = ['fryer-1', 'fryer-2', 'grill-1', 'grill-2'];
 
   for (const id of slotIds) {
     const coord = KITCHEN_SLOT_COORDS[id];
     const station = id.startsWith('fryer') ? 'fryer' : 'grill';
-    const badge = createBadgeCanvas();
-    const sprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: badge.texture, transparent: true, depthWrite: false }),
-    );
-    sprite.position.set(coord.x, 2.08, coord.z);
-    sprite.scale.set(0.8, 0.8, 1);
-    sprite.visible = false;
-    root.add(sprite);
 
     const puffs: SlotVisual['puffs'] = [];
     for (let i = 0; i < 2; i += 1) {
@@ -486,11 +347,6 @@ export function buildKitchenStations(
         basketGroup,
         friesMesh,
         indicatorLed: led,
-        badgeSprite: sprite,
-        badgeCanvas: badge.canvas,
-        badgeCtx: badge.ctx,
-        badgeTexture: badge.texture,
-        lastBadgeKey: '',
         puffs,
         flipAnim: 0,
         wasFlipped: false,
@@ -509,11 +365,6 @@ export function buildKitchenStations(
         id,
         station,
         pattyMesh,
-        badgeSprite: sprite,
-        badgeCanvas: badge.canvas,
-        badgeCtx: badge.ctx,
-        badgeTexture: badge.texture,
-        lastBadgeKey: '',
         puffs,
         flipAnim: 0,
         wasFlipped: false,
@@ -586,20 +437,6 @@ export function buildKitchenStations(
         const vis = slotVisuals.get(slot.id);
         if (!vis) continue;
 
-        vis.badgeSprite.visible = slot.state !== 'idle';
-        if (slot.state !== 'idle') {
-          const key =
-            slot.station === 'grill'
-              ? `g:${slot.state}:${slot.quality}:${slot.isFlipped ? 1 : 0}:${Math.round(slot.isFlipped ? slot.sideBCook / 5 : slot.sideACook / 5)}`
-              : `f:${slot.state}:${Math.ceil(slot.duration - slot.elapsed)}:${slot.burnElapsed / slot.burnDuration > 0.65 ? 1 : 0}`;
-          if (key !== vis.lastBadgeKey) {
-            vis.lastBadgeKey = key;
-            drawProgressBadge(vis.badgeCtx, vis.badgeTexture, slot);
-          }
-        } else {
-          vis.lastBadgeKey = '';
-        }
-
         if (vis.station === 'fryer' && vis.basketGroup && vis.friesMesh) {
           vis.friesMesh.visible = slot.state !== 'idle';
           const mat = vis.friesMesh.material;
@@ -647,7 +484,7 @@ export function buildKitchenStations(
         }
       }
     },
-    updateAmbient: (dt: number, elapsed: number, slots: CookingSlot[]) => {
+    updateAmbient: (dt: number, _elapsed: number, slots: CookingSlot[]) => {
       for (const slot of slots) {
         const vis = slotVisuals.get(slot.id);
         if (!vis) continue;
@@ -668,13 +505,6 @@ export function buildKitchenStations(
             vis.pattyMesh.position.set(coord.x, 1.06, coord.z);
             vis.pattyMesh.rotation.z = 0;
           }
-        }
-
-        if (vis.badgeSprite.visible && slot.state === 'ready') {
-          const s = 0.8 + Math.sin(elapsed * 5.2) * 0.05;
-          vis.badgeSprite.scale.set(s, s, 1);
-        } else if (vis.badgeSprite.visible) {
-          vis.badgeSprite.scale.set(0.8, 0.8, 1);
         }
 
         const active = slot.state === 'cooking' || slot.state === 'ready' || slot.state === 'burnt';

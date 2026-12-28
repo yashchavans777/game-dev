@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { KITCHEN_SLOT_COORDS, OFFICE_DESK_SPOTS, SEAT_SPOTS, WORLD, ZONES } from './constants.ts';
 import { CollisionSystem } from './collision.ts';
 import { CharacterRig } from './characterRig.ts';
+import { CookingRingOverlay } from './cookingRings.ts';
 import { FloatingTextManager } from '../ui/floatingText.ts';
 import type { CafeStore } from './store.ts';
 import type {
@@ -482,6 +483,7 @@ export class CafeEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly collision = new CollisionSystem();
   private readonly world: CafeWorldHandle;
+  private readonly cookingRings: CookingRingOverlay;
   private readonly floatingText: FloatingTextManager;
   private readonly feedbackPos = new THREE.Vector3();
   private readonly bubbleWorldPos = new THREE.Vector3();
@@ -550,6 +552,7 @@ export class CafeEngine {
 
     this.world = buildCafeWorld(this.store.cafeName, this.collision);
     this.scene.add(this.world.root);
+    this.cookingRings = new CookingRingOverlay(this.scene);
 
     this.playerGenderBuilt = this.store.gender;
     this.playerRig = this.createPlayerRig(this.store.gender);
@@ -1035,6 +1038,14 @@ export class CafeEngine {
     // Sync customer rigs & numbered order ticket sprites
     this.camera.updateMatrixWorld();
     this.camera.getWorldDirection(this.cameraForward);
+    this.cookingRings.update(
+      dt,
+      this.elapsed,
+      this.camera,
+      this.cameraForward,
+      this.store.cookingSlots,
+      this.store.espressoDisplay,
+    );
     const camX = this.camera.position.x;
     const camY = this.camera.position.y;
     const camZ = this.camera.position.z;
@@ -1426,6 +1437,7 @@ export class CafeEngine {
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.floatingText.destroy();
+    this.cookingRings.dispose();
     for (const vis of this.customerVisuals.values()) {
       this.disposeCustomerVisual(vis);
     }

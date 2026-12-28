@@ -23,11 +23,14 @@ import type {
   CafeToast,
   CameraMode,
   CharacterGender,
+  CookingPhase,
   CookingSlot,
   CookingSlotId,
+  CookedItemQuality,
   CustomerEntity,
   CustomerOrder,
   DaySummary,
+  EspressoDisplayState,
   FeedbackEvent,
   GamePhase,
   GrillQuality,
@@ -55,6 +58,12 @@ const CLOCK_MINUTES_PER_REAL_SEC = 4.2;
 const COOK_DURATION_SEC = 8.0;
 const BURN_GRACE_SEC = 10.0;
 const GRILL_RATE_PER_SEC = 16.5;
+const GRILL_GOOD_TEMP = 68;
+const GRILL_OVER_TEMP = 102;
+const GRILL_BURN_TEMP = 122;
+const PERFECT_READY_FRACTION = 0.6;
+const PERFECT_TIP_BONUS_RATE = 0.25;
+const PERFECT_BONUS_XP = 5;
 
 type StoreListener = () => void;
 
@@ -89,74 +98,157 @@ function emptyAssemblyBoard(): AssemblyBoardState {
     hasBun: false,
     hasPatty: false,
     pattyQuality: 'raw',
+    pattyPerfect: false,
     hasFries: false,
+    friesPerfect: false,
     hasCoffee: false,
+    coffeePerfect: false,
   };
 }
 
 function createInitialCookingSlots(): CookingSlot[] {
-  return [
-    {
-      id: 'fryer-1',
-      station: 'fryer',
-      label: 'Fryer 1',
-      state: 'idle',
-      elapsed: 0,
-      duration: COOK_DURATION_SEC,
-      burnElapsed: 0,
-      burnDuration: BURN_GRACE_SEC,
-      flipped: false,
-      sideACook: 0,
-      isFlipped: false,
-      sideBCook: 0,
-      quality: 'raw',
-    },
-    {
-      id: 'fryer-2',
-      station: 'fryer',
-      label: 'Fryer 2',
-      state: 'idle',
-      elapsed: 0,
-      duration: COOK_DURATION_SEC,
-      burnElapsed: 0,
-      burnDuration: BURN_GRACE_SEC,
-      flipped: false,
-      sideACook: 0,
-      isFlipped: false,
-      sideBCook: 0,
-      quality: 'raw',
-    },
-    {
-      id: 'grill-1',
-      station: 'grill',
-      label: 'Grill 1',
-      state: 'idle',
-      elapsed: 0,
-      duration: COOK_DURATION_SEC,
-      burnElapsed: 0,
-      burnDuration: BURN_GRACE_SEC,
-      flipped: false,
-      sideACook: 0,
-      isFlipped: false,
-      sideBCook: 0,
-      quality: 'raw',
-    },
-    {
-      id: 'grill-2',
-      station: 'grill',
-      label: 'Grill 2',
-      state: 'idle',
-      elapsed: 0,
-      duration: COOK_DURATION_SEC,
-      burnElapsed: 0,
-      burnDuration: BURN_GRACE_SEC,
-      flipped: false,
-      sideACook: 0,
-      isFlipped: false,
-      sideBCook: 0,
-      quality: 'raw',
-    },
+  const definitions: ReadonlyArray<{
+    id: CookingSlotId;
+    station: 'fryer' | 'grill';
+    label: string;
+  }> = [
+    { id: 'fryer-1', station: 'fryer', label: 'Fryer 1' },
+    { id: 'fryer-2', station: 'fryer', label: 'Fryer 2' },
+    { id: 'grill-1', station: 'grill', label: 'Grill 1' },
+    { id: 'grill-2', station: 'grill', label: 'Grill 2' },
   ];
+  return definitions.map(({ id, station, label }) => ({
+    id,
+    station,
+    label,
+    state: 'idle',
+    elapsed: 0,
+    duration: COOK_DURATION_SEC,
+    burnElapsed: 0,
+    burnDuration: BURN_GRACE_SEC,
+    flipped: false,
+    sideACook: 0,
+    isFlipped: false,
+    sideBCook: 0,
+    quality: 'raw',
+    progress: 0,
+    phase: 'idle',
+    itemQuality: 'normal',
+  }));
+}
+
+function refreshSlotArcadeState(slot: CookingSlot): void {
+  let phase: CookingPhase = 'idle';
+  let progress = 0;
+  let itemQuality: CookedItemQuality = 'normal';
+
+  if (slot.state === 'burnt' || slot.quality === 'burnt') {
+    phase = 'burnt';
+    progress = 0;
+    itemQuality = 'burnt';
+  } else if (slot.state === 'idle') {
+    phase = 'idle';
+    progress = 0;
+    itemQuality = 'normal';
+  } else if (slot.station === 'fryer') {
+    if (slot.state === 'cooking') {
+      phase = 'cooking';
+      progress = clamp(slot.elapsed / Math.max(slot.duration, 0.001), 0, 1);
+      itemQuality = 'normal';
+    } else if (slot.state === 'ready') {
+      const readyRatio = clamp(slot.burnElapsed / Math.max(slot.burnDuration, 0.001), 0, 1);
+      if (readyRatio < PERFECT_READY_FRACTION) {
+        phase = 'perfect';
+        progress = 1;
+        itemQuality = 'perfect';
+      } else {
+        phase = 'warning';
+        progress = clamp(
+          1 - (readyRatio - PERFECT_READY_FRACTION) / (1 - PERFECT_READY_FRACTION),
+          0,
+          1,
+        );
+        itemQuality = 'normal';
+      }
+    } else {
+      phase = 'burnt';
+      progress = 0;
+      itemQuality = 'burnt';
+    }
+  } else {
+    // Two-sided grill: 68..102 is the generous perfect harvest window,
+    // 102..122 is the burning warning window, >=122 burns the patty.
+    const maxCook = Math.max(slot.sideACook, slot.sideBCook);
+    if (maxCook >= GRILL_BURN_TEMP) {
+      phase = 'burnt';
+      progress = 0;
+      itemQuality = 'burnt';
+    } else if (!slot.isFlipped) {
+      if (slot.sideACook < GRILL_GOOD_TEMP) {
+        phase = 'cooking';
+        progress = clamp(slot.sideACook / GRILL_GOOD_TEMP, 0, 1);
+        itemQuality = 'normal';
+      } else if (slot.sideACook < GRILL_OVER_TEMP) {
+        phase = 'perfect';
+        progress = 1;
+        itemQuality = 'perfect';
+      } else {
+        phase = 'warning';
+        progress = clamp(
+          1 - (slot.sideACook - GRILL_OVER_TEMP) / (GRILL_BURN_TEMP - GRILL_OVER_TEMP),
+          0,
+          1,
+        );
+        itemQuality = 'normal';
+      }
+    } else {
+      const quality = computeGrillQuality(slot.sideACook, slot.sideBCook, true);
+      if (quality === 'good') {
+        phase = 'perfect';
+        progress = 1;
+        itemQuality = 'perfect';
+      } else if (quality === 'overcooked') {
+        phase = 'warning';
+        progress = clamp(
+          1 - (maxCook - GRILL_OVER_TEMP) / (GRILL_BURN_TEMP - GRILL_OVER_TEMP),
+          0,
+          1,
+        );
+        itemQuality = 'normal';
+      } else if (slot.sideBCook < GRILL_GOOD_TEMP) {
+        phase = 'cooking';
+        progress = clamp(slot.sideBCook / GRILL_GOOD_TEMP, 0, 1);
+        itemQuality = 'normal';
+      } else {
+        // Undercooked (e.g. flipped too early): no more perfect window.
+        phase = 'warning';
+        progress = clamp(
+          1 - (maxCook - GRILL_GOOD_TEMP) / (GRILL_BURN_TEMP - GRILL_GOOD_TEMP),
+          0,
+          1,
+        );
+        itemQuality = 'normal';
+      }
+    }
+  }
+
+  slot.phase = phase;
+  slot.progress = progress;
+  slot.itemQuality = itemQuality;
+}
+
+function resetCookingSlot(slot: CookingSlot): void {
+  slot.state = 'idle';
+  slot.elapsed = 0;
+  slot.burnElapsed = 0;
+  slot.flipped = false;
+  slot.isFlipped = false;
+  slot.sideACook = 0;
+  slot.sideBCook = 0;
+  slot.quality = 'raw';
+  slot.progress = 0;
+  slot.phase = 'idle';
+  slot.itemQuality = 'normal';
 }
 
 function moveToward(
@@ -237,9 +329,11 @@ export class CafeStore {
 
   public heldItem: HeldItemKind = 'none';
   public heldQuality: GrillQuality = 'raw';
+  public heldPerfect = false;
   public heldTray: HeldTrayContents | null = null;
   public heldDrinkName = '';
   public assemblyBoard: AssemblyBoardState = emptyAssemblyBoard();
+  public espressoDisplay: EspressoDisplayState = { phase: 'idle', progress: 0 };
   public daySummary: DaySummary | null = null;
   private ratingPenalty = 0;
   private prepRackCursor = 0;
@@ -272,6 +366,7 @@ export class CafeStore {
   private spawnTimer = 2.0;
   private saveTimer = 0;
   private wageTimer = 0;
+  private warningTickTimer = 0;
   private hasSavedRun = false;
   private brewingFlashTimer = 0;
   private currentQuestIndex = 0;
@@ -344,9 +439,12 @@ export class CafeStore {
     };
     this.heldItem = 'none';
     this.heldQuality = 'raw';
+    this.heldPerfect = false;
     this.heldTray = null;
     this.heldDrinkName = '';
     this.assemblyBoard = emptyAssemblyBoard();
+    this.espressoDisplay = { phase: 'idle', progress: 0 };
+    this.warningTickTimer = 0;
     this.daySummary = null;
     this.ratingPenalty = 0;
     this.resetDayStats();
@@ -396,6 +494,36 @@ export class CafeStore {
       this.brewingFlashTimer > 0 ||
       this.orders.some((order) => order.status === 'brewing')
     );
+  }
+
+  private updateEspressoDisplay(): void {
+    const brewing = this.orders.find((order) => order.status === 'brewing');
+    if (brewing) {
+      this.espressoDisplay.phase = 'cooking';
+      this.espressoDisplay.progress = clamp(brewing.brewProgress, 0, 1);
+      return;
+    }
+    const ready = this.orders.find((order) => order.status === 'ready');
+    if (ready) {
+      this.espressoDisplay.phase = 'perfect';
+      this.espressoDisplay.progress = 1;
+      return;
+    }
+    this.espressoDisplay.phase = 'idle';
+    this.espressoDisplay.progress = 0;
+  }
+
+  private updateWarningTicks(dt: number): void {
+    const hasWarning = this.cookingSlots.some((slot) => slot.phase === 'warning');
+    if (!hasWarning) {
+      this.warningTickTimer = 0;
+      return;
+    }
+    this.warningTickTimer -= dt;
+    if (this.warningTickTimer <= 0) {
+      this.warningTickTimer = 0.52;
+      soundManager.playWarningTick();
+    }
   }
 
   public getPopularity(): number {
@@ -810,18 +938,31 @@ export class CafeStore {
         this.heldItem = 'coffee_cup';
         this.heldDrinkName = ready.drinkName;
         this.heldQuality = 'good';
+        this.heldPerfect = true;
+        this.emitFeedback({
+          text: 'PERFECT!',
+          tone: 'perfect',
+          target: { kind: 'espresso' },
+        });
         this.pushToast(
-          `Picked up ${ready.drinkName}! Deliver to Seat #${ready.seatNumber} or add to Assembly.`,
+          `Picked up ${ready.drinkName}! ★ Perfect — deliver to Seat #${ready.seatNumber} or add to Assembly.`,
           'success',
         );
         this.notify();
         return true;
       }
       if (this.heldItem === 'coffee_cup') {
+        const wasPerfect = this.heldPerfect;
         this.heldItem = 'none';
+        this.heldPerfect = false;
         this.heldDrinkName = '';
-        this.pushToast(`Served ${ready.drinkName}!`, 'success');
-        this.deliverOrder(ready);
+        const bonus = this.deliverOrder(ready, wasPerfect);
+        this.pushToast(
+          wasPerfect
+            ? `Served ${ready.drinkName}! PERFECT +$${bonus} bonus tip.`
+            : `Served ${ready.drinkName}!`,
+          'success',
+        );
         this.notify();
         return true;
       }
@@ -835,6 +976,7 @@ export class CafeStore {
       this.brewingFlashTimer = 0.7;
       if (brewing.brewProgress >= 1) {
         brewing.status = 'ready';
+        soundManager.playOrderBell();
         this.emitFeedback({
           text: 'READY!',
           tone: 'perfect',
@@ -844,7 +986,16 @@ export class CafeStore {
           this.heldItem = 'coffee_cup';
           this.heldDrinkName = brewing.drinkName;
           this.heldQuality = 'good';
-          this.pushToast(`${brewing.drinkName} ready & picked up! Seat #${brewing.seatNumber}`, 'success');
+          this.heldPerfect = true;
+          this.emitFeedback({
+            text: 'PERFECT!',
+            tone: 'perfect',
+            target: { kind: 'espresso' },
+          });
+          this.pushToast(
+            `${brewing.drinkName} ready & picked up! ★ Perfect for Seat #${brewing.seatNumber}`,
+            'success',
+          );
         } else {
           this.pushToast(`${brewing.drinkName} is ready on the bar!`, 'success');
         }
@@ -862,9 +1013,10 @@ export class CafeStore {
         this.heldItem = 'coffee_cup';
         this.heldDrinkName = 'House Brew';
         this.heldQuality = 'good';
+        this.heldPerfect = true;
         this.brewingFlashTimer = 1.0;
         soundManager.playCookStart();
-        this.pushToast('Poured fresh coffee cup! Bring to Assembly or a coffee guest.', 'success');
+        this.pushToast('Poured fresh coffee cup! ★ Perfect — bring to Assembly or a coffee guest.', 'success');
         this.notify();
         return true;
       }
@@ -878,6 +1030,7 @@ export class CafeStore {
     }
     queued.status = 'brewing';
     queued.brewProgress = 0.45;
+    this.heldPerfect = false;
     this.brewingFlashTimer = 1.2;
     soundManager.playCookStart();
     this.pushToast(`Brewing ${queued.drinkName} for Seat #${queued.seatNumber}...`, 'success');
@@ -962,6 +1115,7 @@ export class CafeStore {
       this.inventory.rawPatties -= 1;
       this.heldItem = 'raw_patty';
       this.heldQuality = 'raw';
+      this.heldPerfect = false;
       soundManager.playClick();
       this.pushToast('Picked up Raw Patty. Place on Grill 1 or 2.', 'info');
     } else if (pick === 'bun') {
@@ -972,10 +1126,12 @@ export class CafeStore {
       }
       this.inventory.buns -= 1;
       this.heldItem = 'bun';
+      this.heldPerfect = false;
       soundManager.playClick();
       this.pushToast('Picked up Brioche Bun. Place at Assembly Counter.', 'info');
     } else {
       this.heldItem = 'wrapper';
+      this.heldPerfect = false;
       soundManager.playClick();
       this.pushToast('Picked up Burger Wrapper. Place at Assembly Counter.', 'info');
     }
@@ -993,6 +1149,7 @@ export class CafeStore {
     const wasBurnt = this.heldItem === 'burnt_item';
     this.heldItem = 'none';
     this.heldQuality = 'raw';
+    this.heldPerfect = false;
     this.heldTray = null;
     this.heldDrinkName = '';
     soundManager.playClick();
@@ -1014,6 +1171,7 @@ export class CafeStore {
         if (this.heldItem === 'raw_patty') {
           this.heldItem = 'none';
           this.heldQuality = 'raw';
+          this.heldPerfect = false;
         } else if (this.heldItem === 'none') {
           if (this.inventory.rawPatties < 1) {
             soundManager.playError();
@@ -1026,14 +1184,9 @@ export class CafeStore {
           this.pushToast(`Cannot place ${this.getHeldLabel()} on grill.`, 'warn');
           return false;
         }
+        resetCookingSlot(slot);
         slot.state = 'cooking';
-        slot.elapsed = 0;
-        slot.burnElapsed = 0;
-        slot.flipped = false;
-        slot.isFlipped = false;
-        slot.sideACook = 0;
-        slot.sideBCook = 0;
-        slot.quality = 'raw';
+        refreshSlotArcadeState(slot);
         soundManager.playCookStart();
         this.pushToast(`${slot.label}: raw patty placed (Side A searing).`, 'info');
         this.save();
@@ -1049,14 +1202,8 @@ export class CafeStore {
         }
         this.heldItem = 'burnt_item';
         this.heldQuality = 'burnt';
-        slot.state = 'idle';
-        slot.elapsed = 0;
-        slot.burnElapsed = 0;
-        slot.flipped = false;
-        slot.isFlipped = false;
-        slot.sideACook = 0;
-        slot.sideBCook = 0;
-        slot.quality = 'raw';
+        this.heldPerfect = false;
+        resetCookingSlot(slot);
         soundManager.playError();
         this.pushToast(`Picked up burnt patty from ${slot.label} — toss in Trash Bin!`, 'warn');
         this.notify();
@@ -1071,6 +1218,7 @@ export class CafeStore {
         }
         slot.isFlipped = true;
         slot.flipped = true;
+        refreshSlotArcadeState(slot);
         soundManager.playCookStart();
         this.pushToast(
           `Flipped ${slot.label}! Side A: ${Math.round(slot.sideACook)}% — searing Side B.`,
@@ -1092,12 +1240,23 @@ export class CafeStore {
       }
 
       const finalQuality = computeGrillQuality(slot.sideACook, slot.sideBCook, true);
+      const isPerfect = finalQuality === 'good' && slot.itemQuality === 'perfect';
       this.heldItem = finalQuality === 'burnt' ? 'burnt_item' : 'cooked_patty';
       this.heldQuality = finalQuality;
+      this.heldPerfect = isPerfect;
       if (finalQuality === 'good') {
         soundManager.playClick();
         this.awardXp(14);
-        this.pushToast(`Perfect patty from ${slot.label}! Bring to Assembly.`, 'success');
+        if (isPerfect) {
+          this.emitFeedback({
+            text: 'PERFECT!',
+            tone: 'perfect',
+            target: { kind: 'slot', slotId: slot.id },
+          });
+          this.pushToast(`★ Perfect patty from ${slot.label}! Bring to Assembly.`, 'success');
+        } else {
+          this.pushToast(`Good patty from ${slot.label}! Bring to Assembly.`, 'success');
+        }
       } else if (finalQuality === 'overcooked') {
         soundManager.playClick();
         this.awardXp(8);
@@ -1110,14 +1269,7 @@ export class CafeStore {
         soundManager.playError();
         this.pushToast(`Burnt patty from ${slot.label}! Toss it in the Trash Bin.`, 'warn');
       }
-      slot.state = 'idle';
-      slot.elapsed = 0;
-      slot.burnElapsed = 0;
-      slot.flipped = false;
-      slot.isFlipped = false;
-      slot.sideACook = 0;
-      slot.sideBCook = 0;
-      slot.quality = 'raw';
+      resetCookingSlot(slot);
       this.save();
       this.notify();
       return true;
@@ -1131,12 +1283,9 @@ export class CafeStore {
         return false;
       }
       this.inventory.rawFries -= 1;
+      resetCookingSlot(slot);
       slot.state = 'cooking';
-      slot.elapsed = 0;
-      slot.burnElapsed = 0;
-      slot.flipped = false;
-      slot.isFlipped = false;
-      slot.quality = 'raw';
+      refreshSlotArcadeState(slot);
       soundManager.playCookStart();
       this.pushToast(`${slot.label} started frying`, 'info');
       this.save();
@@ -1156,16 +1305,27 @@ export class CafeStore {
         this.pushToast(`Hands full (${this.getHeldLabel()}). Place at Assembly first.`, 'warn');
         return false;
       }
+      const isPerfect = slot.itemQuality === 'perfect';
       this.heldItem = 'fries_basket';
       this.heldQuality = 'good';
+      this.heldPerfect = isPerfect;
       this.kitchenHolding.cookedFries += 1;
       soundManager.playClick();
       this.awardXp(10);
-      slot.state = 'idle';
-      slot.elapsed = 0;
-      slot.burnElapsed = 0;
-      slot.quality = 'raw';
-      this.pushToast(`Picked up golden fries from ${slot.label}! Bring to Assembly or Seat.`, 'success');
+      if (isPerfect) {
+        this.emitFeedback({
+          text: 'PERFECT!',
+          tone: 'perfect',
+          target: { kind: 'slot', slotId: slot.id },
+        });
+      }
+      resetCookingSlot(slot);
+      this.pushToast(
+        isPerfect
+          ? `★ Perfect golden fries from ${slot.label}! Bring to Assembly or Seat.`
+          : `Picked up golden fries from ${slot.label}! Bring to Assembly or Seat.`,
+        'success',
+      );
       this.save();
       this.notify();
       return true;
@@ -1179,10 +1339,8 @@ export class CafeStore {
     }
     this.heldItem = 'burnt_item';
     this.heldQuality = 'burnt';
-    slot.state = 'idle';
-    slot.elapsed = 0;
-    slot.burnElapsed = 0;
-    slot.quality = 'raw';
+    this.heldPerfect = false;
+    resetCookingSlot(slot);
     soundManager.playError();
     this.pushToast(`Picked up burnt fries from ${slot.label} — toss in Trash Bin!`, 'warn');
     this.notify();
@@ -1200,6 +1358,7 @@ export class CafeStore {
       }
       b.hasWrapper = true;
       this.heldItem = 'none';
+      this.heldPerfect = false;
       this.pushToast('Placed Burger Wrapper on Assembly board.', 'info');
       this.notify();
       return true;
@@ -1211,6 +1370,7 @@ export class CafeStore {
       }
       b.hasBun = true;
       this.heldItem = 'none';
+      this.heldPerfect = false;
       this.pushToast('Placed Brioche Bun on Assembly board.', 'info');
       this.notify();
       return true;
@@ -1220,12 +1380,20 @@ export class CafeStore {
         this.pushToast('A cooked patty is already on the board.', 'info');
         return false;
       }
+      const pattyPerfect = this.heldPerfect && this.heldQuality === 'good';
       b.hasPatty = true;
       b.pattyQuality = this.heldQuality;
+      b.pattyPerfect = pattyPerfect;
       this.heldItem = 'none';
       this.heldQuality = 'raw';
+      this.heldPerfect = false;
       this.kitchenHolding.cookedPatties += 1;
-      this.pushToast(`Added patty (${b.pattyQuality}) to Assembly board!`, 'success');
+      this.pushToast(
+        pattyPerfect
+          ? 'Added ★ perfect patty to Assembly board!'
+          : `Added patty (${b.pattyQuality}) to Assembly board!`,
+        'success',
+      );
       this.notify();
       return true;
     }
@@ -1235,8 +1403,13 @@ export class CafeStore {
         return false;
       }
       b.hasFries = true;
+      b.friesPerfect = this.heldPerfect;
       this.heldItem = 'none';
-      this.pushToast('Added crispy fries to Assembly tray!', 'success');
+      this.heldPerfect = false;
+      this.pushToast(
+        b.friesPerfect ? 'Added ★ perfect crispy fries to Assembly tray!' : 'Added crispy fries to Assembly tray!',
+        'success',
+      );
       this.notify();
       return true;
     }
@@ -1246,9 +1419,14 @@ export class CafeStore {
         return false;
       }
       b.hasCoffee = true;
+      b.coffeePerfect = this.heldPerfect;
       this.heldItem = 'none';
+      this.heldPerfect = false;
       this.heldDrinkName = '';
-      this.pushToast('Added coffee cup to Assembly tray!', 'success');
+      this.pushToast(
+        b.coffeePerfect ? 'Added ★ perfect coffee cup to Assembly tray!' : 'Added coffee cup to Assembly tray!',
+        'success',
+      );
       this.notify();
       return true;
     }
@@ -1260,19 +1438,31 @@ export class CafeStore {
     // 2. Empty hands at Assembly: pick up finished tray OR auto-lay wrapper/bun
     const hasBurger = b.hasWrapper && b.hasBun && b.hasPatty;
     if (hasBurger || b.hasFries || b.hasCoffee) {
+      const perfectParts: boolean[] = [];
+      if (hasBurger) perfectParts.push(b.pattyPerfect && b.pattyQuality === 'good');
+      if (b.hasFries) perfectParts.push(b.friesPerfect);
+      if (b.hasCoffee) perfectParts.push(b.coffeePerfect);
+      const trayPerfect = perfectParts.length > 0 && perfectParts.every(Boolean);
       this.heldItem = 'burger_tray';
       this.heldQuality = hasBurger ? b.pattyQuality : 'good';
+      this.heldPerfect = trayPerfect;
       this.heldTray = {
         hasBurger,
         hasFries: b.hasFries,
         hasCoffee: b.hasCoffee,
         quality: hasBurger ? b.pattyQuality : 'good',
+        perfect: trayPerfect,
       };
       if (b.hasPatty && this.kitchenHolding.cookedPatties > 0) this.kitchenHolding.cookedPatties -= 1;
       if (b.hasFries && this.kitchenHolding.cookedFries > 0) this.kitchenHolding.cookedFries -= 1;
       this.kitchenHolding.assembledTrays += 1;
       this.assemblyBoard = emptyAssemblyBoard();
-      this.pushToast(`Picked up tray: ${this.getHeldLabel()}! Deliver to a seated guest.`, 'success');
+      this.pushToast(
+        trayPerfect
+          ? `Picked up ★ Perfect tray: ${this.getHeldLabel()}! Deliver to a seated guest.`
+          : `Picked up tray: ${this.getHeldLabel()}! Deliver to a seated guest.`,
+        'success',
+      );
       this.notify();
       return true;
     }
@@ -1326,6 +1516,7 @@ export class CafeStore {
     if (this.heldItem === 'burnt_item') {
       this.heldItem = 'none';
       this.heldQuality = 'raw';
+      this.heldPerfect = false;
       this.heldTray = null;
       this.dayStats.unhappyGuests += 1;
       this.ratingPenalty = clamp(this.ratingPenalty + 6, 0, 40);
@@ -1355,6 +1546,7 @@ export class CafeStore {
             hasFries: this.heldItem === 'fries_basket',
             hasCoffee: this.heldItem === 'coffee_cup',
             quality: this.heldQuality,
+            perfect: this.heldPerfect,
           };
 
     const matchesBurger = !order.needsBurger || tray.hasBurger;
@@ -1399,7 +1591,11 @@ export class CafeStore {
       this.ratingPenalty = clamp(this.ratingPenalty + 5, 0, 40);
     }
 
-    const tip = Math.round(baseEarned * tipMult);
+    const isPerfectServe = quality === 'good' && Boolean(tray.perfect);
+    if (isPerfectServe) xpGain += PERFECT_BONUS_XP;
+    const baseTip = Math.round(baseEarned * tipMult);
+    const perfectBonus = isPerfectServe ? Math.round(baseEarned * PERFECT_TIP_BONUS_RATE) : 0;
+    const tip = baseTip + perfectBonus;
     const totalEarned = baseEarned + tip;
 
     this.cash += totalEarned;
@@ -1420,19 +1616,30 @@ export class CafeStore {
         tone: 'cash',
         target: { kind: 'seat', seatId },
       });
+      let popupOffset = 0;
       if (tip > 0) {
+        popupOffset += 0.42;
         this.emitFeedback({
           text: `TIP +$${tip}`,
           tone: 'perfect',
           target: { kind: 'seat', seatId },
-          offsetY: 0.42,
+          offsetY: popupOffset,
+        });
+      }
+      if (isPerfectServe && perfectBonus > 0) {
+        popupOffset += 0.42;
+        this.emitFeedback({
+          text: `PERFECT +$${perfectBonus}`,
+          tone: 'perfect',
+          target: { kind: 'seat', seatId },
+          offsetY: popupOffset,
         });
       }
       this.emitFeedback({
         text: `+${xpGain} XP`,
         tone: 'xp',
         target: { kind: 'seat', seatId },
-        offsetY: tip > 0 ? 0.84 : 0.42,
+        offsetY: popupOffset + 0.42,
       });
     }
     this.awardXp(xpGain);
@@ -1444,11 +1651,14 @@ export class CafeStore {
     // Clear player's hands
     this.heldItem = 'none';
     this.heldQuality = 'raw';
+    this.heldPerfect = false;
     this.heldTray = null;
     this.heldDrinkName = '';
 
     this.pushToast(
-      `Seat #${seatId + 1} served (${quality})! +$${baseEarned}${tip > 0 ? ` + $${tip} tip` : ''} · +${xpGain} XP`,
+      `Seat #${seatId + 1} served (${quality})! +$${baseEarned}${tip > 0 ? ` + $${tip} tip` : ''}${
+        isPerfectServe ? ` · ★ PERFECT +$${perfectBonus}` : ''
+      } · +${xpGain} XP`,
       quality === 'good' ? 'success' : 'warn',
     );
     soundManager.playServeSuccess();
@@ -1499,15 +1709,19 @@ export class CafeStore {
 
   private updateCookingSlots(dt: number): void {
     for (const slot of this.cookingSlots) {
-      if (slot.station === 'grill') {
-        if (slot.state === 'idle' || slot.state === 'burnt') continue;
+      if (slot.state === 'idle' || slot.state === 'burnt') {
+        refreshSlotArcadeState(slot);
+        continue;
+      }
+      const prevPhase = slot.phase;
 
+      if (slot.station === 'grill') {
         if (!slot.isFlipped) {
+          const prevSideA = slot.sideACook;
           slot.sideACook = Math.min(130, slot.sideACook + GRILL_RATE_PER_SEC * dt);
           slot.elapsed = Math.min(slot.duration, (slot.sideACook / 100) * (slot.duration * 0.55));
-          const prevQuality = slot.quality;
           slot.quality = computeGrillQuality(slot.sideACook, slot.sideBCook, false);
-          if (slot.sideACook >= 72 && prevQuality === 'undercooked') {
+          if (prevSideA < 72 && slot.sideACook >= 72) {
             this.emitFeedback({
               text: 'FLIP!',
               tone: 'perfect',
@@ -1545,33 +1759,30 @@ export class CafeStore {
               target: { kind: 'slot', slotId: slot.id },
             });
             this.pushToast(`${slot.label} burnt! Take to Trash Bin.`, 'warn');
-          } else if (slot.quality === 'good' && prevState !== 'ready') {
+          } else if (slot.quality === 'good') {
             slot.state = 'ready';
-            soundManager.playOrderBell();
-            this.emitFeedback({
-              text: 'READY!',
-              tone: 'perfect',
-              target: { kind: 'slot', slotId: slot.id },
-            });
-            this.pushToast(`Patty ready on ${slot.label}! Press E to pick up.`, 'success');
+            if (prevState !== 'ready') {
+              this.emitFeedback({
+                text: 'READY!',
+                tone: 'perfect',
+                target: { kind: 'slot', slotId: slot.id },
+              });
+              this.pushToast(`Patty ready on ${slot.label}! Press E to pick up.`, 'success');
+            }
           } else if (slot.quality === 'overcooked') {
             slot.state = 'ready';
           } else {
             slot.state = 'cooking';
           }
         }
-        continue;
-      }
-
-      // Twin Fryer timer
-      if (slot.state === 'cooking') {
+      } else if (slot.state === 'cooking') {
+        // Twin Fryer timer
         slot.elapsed += dt;
         if (slot.elapsed >= slot.duration) {
           slot.elapsed = slot.duration;
           slot.state = 'ready';
           slot.quality = 'good';
           slot.burnElapsed = 0;
-          soundManager.playOrderBell();
           this.emitFeedback({
             text: 'READY!',
             tone: 'perfect',
@@ -1593,6 +1804,11 @@ export class CafeStore {
           });
           this.pushToast(`${slot.label} burnt! Pick up and toss in Trash Bin.`, 'warn');
         }
+      }
+
+      refreshSlotArcadeState(slot);
+      if (prevPhase !== slot.phase && slot.phase === 'perfect') {
+        soundManager.playOrderBell();
       }
     }
   }
@@ -1657,6 +1873,7 @@ export class CafeStore {
         order.brewProgress = Math.min(1, order.brewProgress + brewRate * dt);
         if (order.brewProgress >= 1) {
           order.status = 'ready';
+          soundManager.playOrderBell();
           this.emitFeedback({
             text: 'READY!',
             tone: 'perfect',
@@ -1668,6 +1885,8 @@ export class CafeStore {
 
     this.updateCustomers(dt);
     this.updateCafeStaff(dt);
+    this.updateEspressoDisplay();
+    this.updateWarningTicks(dt);
 
     // Auto-save every 8 seconds
     this.saveTimer += dt;
@@ -1931,7 +2150,7 @@ export class CafeStore {
     }
   }
 
-  private deliverOrder(order: CustomerOrder): void {
+  private deliverOrder(order: CustomerOrder, perfect = false): number {
     const idx = this.orders.findIndex((o) => o.id === order.id);
     if (idx >= 0) {
       this.orders.splice(idx, 1);
@@ -1943,7 +2162,10 @@ export class CafeStore {
     }
     const mult = this.getProfitMultiplier();
     const earned = Math.round(order.basePrice * mult);
-    const tip = Math.round(earned * 0.12);
+    const baseTip = Math.round(earned * 0.12);
+    const perfectBonus = perfect ? Math.round(earned * PERFECT_TIP_BONUS_RATE) : 0;
+    const tip = baseTip + perfectBonus;
+    const xpGain = 15 + (perfect ? PERFECT_BONUS_XP : 0);
     this.cash += earned + tip;
     this.totalRevenue += earned + tip;
     this.totalServed += 1;
@@ -1957,23 +2179,36 @@ export class CafeStore {
       tone: 'cash',
       target: { kind: 'seat', seatId: order.seatId },
     });
+    let popupOffset = 0;
     if (tip > 0) {
+      popupOffset += 0.42;
       this.emitFeedback({
         text: `TIP +$${tip}`,
         tone: 'perfect',
         target: { kind: 'seat', seatId: order.seatId },
-        offsetY: 0.42,
+        offsetY: popupOffset,
       });
     }
+    if (perfect && perfectBonus > 0) {
+      popupOffset += 0.42;
+      this.emitFeedback({
+        text: `PERFECT +$${perfectBonus}`,
+        tone: 'perfect',
+        target: { kind: 'seat', seatId: order.seatId },
+        offsetY: popupOffset,
+      });
+      soundManager.playCash();
+    }
     this.emitFeedback({
-      text: '+15 XP',
+      text: `+${xpGain} XP`,
       tone: 'xp',
       target: { kind: 'seat', seatId: order.seatId },
-      offsetY: tip > 0 ? 0.84 : 0.42,
+      offsetY: popupOffset + 0.42,
     });
-    this.awardXp(15);
+    this.awardXp(xpGain);
     this.checkQuestProgress();
     this.save();
+    return perfectBonus;
   }
 
   private removeCustomerOrders(customerId: number): void {
@@ -1981,6 +2216,7 @@ export class CafeStore {
   }
 
   public getHudSnapshot(): CafeHudSnapshot {
+    this.updateEspressoDisplay();
     return {
       cafeName: this.cafeName,
       gender: this.gender,
@@ -2007,10 +2243,12 @@ export class CafeStore {
       kitchenHolding: { ...this.kitchenHolding },
       heldItem: this.heldItem,
       heldQuality: this.heldQuality,
+      heldPerfect: this.heldPerfect,
       heldTray: this.heldTray ? { ...this.heldTray } : null,
       assemblyBoard: { ...this.assemblyBoard },
       activeTickets: this.orders.map((o) => ({ ...o })),
       cookingSlots: this.cookingSlots.map((s) => ({ ...s })),
+      espressoDisplay: { ...this.espressoDisplay },
       daySummary: this.daySummary ? { ...this.daySummary } : null,
       cafeStaff: this.cafeStaff.map((s) => ({ ...s })),
       officeWorkers: this.officeWorkers.map((w) => ({ ...w })),

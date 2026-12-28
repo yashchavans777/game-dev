@@ -725,6 +725,62 @@ body,
   text-shadow: 0 1px 0 #0b1324;
 }
 
+.mini-held.is-perfect {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 46%),
+    linear-gradient(180deg, #fff3a3 0%, #fde047 42%, #f59e0b 100%);
+  color: #3b1d04;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -2px 0 rgba(180, 83, 9, 0.32),
+    0 3px 0 #0b1324,
+    0 0 0 2px rgba(253, 224, 71, 0.28),
+    0 0 14px rgba(250, 204, 21, 0.58);
+}
+
+.mini-held.is-perfect::after {
+  content: '';
+  position: absolute;
+  top: -45%;
+  bottom: -45%;
+  left: -45%;
+  width: 34%;
+  transform: rotate(18deg);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0));
+  pointer-events: none;
+  animation: heldPerfectSheen 2.3s ease-in-out infinite;
+}
+
+.held-perfect-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1.5px solid #0b1324;
+  background: linear-gradient(180deg, #fffbeb 0%, #fde047 55%, #fbbf24 100%);
+  color: #78350f;
+  font-size: 9.5px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 1px 0 rgba(120, 53, 15, 0.25);
+}
+
+@keyframes heldPerfectSheen {
+  0%,
+  55% {
+    left: -45%;
+  }
+  100% {
+    left: 120%;
+  }
+}
+
 /* Top-Right Single Non-Wrapping Row */
 .hud-cluster,
 .hud-right {
@@ -2152,7 +2208,8 @@ kbd {
   .pill-warn,
   .is-pop,
   .toast-pill.is-pop,
-  .interact-prompt {
+  .interact-prompt,
+  .mini-held.is-perfect::after {
     animation: none;
   }
 }

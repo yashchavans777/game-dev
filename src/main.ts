@@ -85,6 +85,10 @@ function bootstrap(): void {
       store.buyInventory(key);
       refreshInsight();
     },
+    onUpgradeTray: () => {
+      store.upgradeServingTray();
+      refreshInsight();
+    },
     onHireCafeStaff: (role) => {
       store.hireCafeStaff(role);
       refreshInsight();

@@ -142,6 +142,10 @@ export const ESPRESSO_MACHINE_SLOTS: readonly { x: number; z: number }[] = [
   { x: 1.6, z: -5.45 },
 ] as const;
 
+export const SERVING_TRAY_CAPACITIES = [1, 2, 3, 4] as const;
+export const SERVING_TRAY_UPGRADE_COSTS = [120, 280, 550] as const;
+export const SERVING_TRAY_MAX_LEVEL = SERVING_TRAY_CAPACITIES.length - 1;
+
 export const INVENTORY_CATALOG: Record<
   InventoryKey,
   {

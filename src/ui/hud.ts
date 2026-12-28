@@ -1,6 +1,6 @@
 import { soundManager } from '../game/audio.ts';
 import type { QuestHudState } from '../game/quests.ts';
-import type { CafeHudSnapshot, OrderTicketType } from '../game/types.ts';
+import type { CafeHudSnapshot, CarriedItem, CarriedItemQuality, OrderTicketType } from '../game/types.ts';
 
 export type HudOrderKind = 'coffee' | 'burger' | 'fries' | 'combo' | 'pastry' | 'drink';
 
@@ -42,11 +42,21 @@ export interface HudSnapshot {
   heldItemLabel: string | null;
   heldBurnt?: boolean;
   heldPerfect?: boolean;
+  trayLevel: number;
+  maxCarryCapacity: number;
+  carriedItems: HudCarriedItem[];
   lowStockWarning?: boolean;
   activeQuest?: QuestHudState | null;
   orders: HudOrderTicket[];
   prompt: HudPrompt | null;
   toast: HudToast | null;
+}
+
+export interface HudCarriedItem {
+  id: number;
+  kind: CarriedItem['kind'];
+  label: string;
+  quality: CarriedItemQuality;
 }
 
 export interface HudCallbacks {
@@ -109,6 +119,30 @@ const SVG_ICONS: Record<
   pastry: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 17l3-8h10l3 8H4z" fill="#FDE68A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M7 9c1.5-2.5 8.5-2.5 10 0" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round"/></svg>`,
   drink: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 7h10l-1.3 12H8.3L7 7z" fill="#7DD3FC" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M12 7l2.5-4" stroke="#0B1324" stroke-width="2" stroke-linecap="round"/></svg>`,
 };
+
+const TRAY_BAR_ICON = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2.5" y="8" width="19" height="9" rx="3" fill="#CBD5E1" stroke="#0B1324" stroke-width="2"/><path d="M5 11.5h14" stroke="#F8FAFC" stroke-width="1.8" stroke-linecap="round"/><path d="M6.5 17v2M17.5 17v2" stroke="#0B1324" stroke-width="2" stroke-linecap="round"/></svg>`;
+
+const CARRIED_ICONS: Record<CarriedItem['kind'], string> = {
+  raw_patty: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><ellipse cx="12" cy="14.5" rx="8.5" ry="4.5" fill="#F472B6" stroke="#0B1324" stroke-width="2"/><ellipse cx="12" cy="12.5" rx="8.5" ry="4" fill="#F9A8D4" stroke="#0B1324" stroke-width="1.8"/><circle cx="9" cy="12" r="1" fill="#FFF1F2"/><circle cx="14" cy="13" r="1" fill="#FFF1F2"/></svg>`,
+  bun: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 14a8 6 0 0116 0H4z" fill="#F59E0B" stroke="#0B1324" stroke-width="2"/><rect x="4" y="14" width="16" height="4.5" rx="2" fill="#FDE68A" stroke="#0B1324" stroke-width="1.8"/><circle cx="9" cy="10.5" r="1" fill="#FFFDF7"/><circle cx="14" cy="9.8" r="1" fill="#FFFDF7"/></svg>`,
+  wrapper: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16l-2 12H6L4 6z" fill="#FEF3C7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M6.5 10.5h11M8 15h8" stroke="#D97706" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  cooked_patty: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><ellipse cx="12" cy="14" rx="8.5" ry="4.5" fill="#6D3B1D" stroke="#0B1324" stroke-width="2"/><path d="M7 13.5l2.5-1M11.5 14l2.5-1M16 13.5l1.5-.6" stroke="#3B2316" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  fries_basket: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7.5 11L7 5.5M10.5 11V4.5M13.5 11V5.2M16.5 11L17 6" stroke="#FACC15" stroke-width="2.6" stroke-linecap="round"/><path d="M5.5 10.5h13l-1.6 9.5H7.1L5.5 10.5z" fill="#EF4444" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
+  burger_tray: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2.5" y="14" width="19" height="5" rx="2" fill="#CBD5E1" stroke="#0B1324" stroke-width="1.8"/><path d="M4.5 13a5 4 0 0110 0h-10z" fill="#F59E0B" stroke="#0B1324" stroke-width="1.5"/><path d="M16 7.5l.6-2.5M18.5 8l1-2.3M20.5 10l1.4-1.7" stroke="#FACC15" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  coffee_cup: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 10h11v5a4 4 0 01-4 4H9a4 4 0 01-4-4v-5z" fill="#D97706" stroke="#0B1324" stroke-width="2"/><path d="M16 11.5h2a2.5 2.5 0 010 5h-2" stroke="#0B1324" stroke-width="2"/><path d="M8 7.5c0-1 .8-1.4.8-2.5M12 7.5c0-1 .8-1.4.8-2.5" stroke="#94A3B8" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  burnt_item: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5c1 3-2.6 4.2-1.2 7.2.7-1.4 2-2.2 2.6-3.5 2.6 2 4.6 4.7 4.6 8a6 6 0 01-12 0c0-2.6 1.3-5.4 3.2-7.4.2 1.6.9 2.4 1.8 2.8-.4-2.5.4-5 1-7.1z" fill="#1C1917" stroke="#0B1324" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 17.5c1.6.8 2.2 2.2 1.4 3.3-.8.9-2.6.8-3.3-.1-.8-1 .1-2.4 1.9-3.2z" fill="#F97316"/></svg>`,
+};
+
+function getCarriedItemIcon(item: HudCarriedItem): string {
+  if (item.quality === 'burnt') return CARRIED_ICONS.burnt_item;
+  if (item.kind === 'burger_tray') {
+    if (item.label === 'Burger') return SVG_ICONS.burger;
+    if (item.label === 'Fries') return SVG_ICONS.fries;
+    if (item.label === 'Coffee') return SVG_ICONS.coffee;
+    return CARRIED_ICONS.burger_tray;
+  }
+  return CARRIED_ICONS[item.kind];
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -174,6 +208,7 @@ export class CafeHud {
   private lastWarn: boolean | null = null;
   private lastCamLabel = '';
   private lastHeldKey = '';
+  private lastTrayKey = '';
   private lastPromptKey = '';
   private lastTicketsKey = '';
   private lastToastKey = '';
@@ -200,6 +235,9 @@ export class CafeHud {
   private readonly camBtn: HTMLButtonElement;
   private readonly camLabelEl: HTMLElement;
   private readonly heldEl: HTMLElement;
+  private readonly trayBarEl: HTMLElement;
+  private readonly traySlotsEl: HTMLElement;
+  private readonly trayCapEl: HTMLElement;
   private readonly ticketsEl: HTMLElement;
   private readonly toastEl: HTMLElement;
   private readonly toastTextEl: HTMLElement;
@@ -326,6 +364,15 @@ export class CafeHud {
         </span>
       </button>
 
+      <div class="hud-tray-bar" data-role="tray-bar" data-r="tray-bar" hidden>
+        <span class="tray-bar-label">
+          <span class="tray-bar-ico">${TRAY_BAR_ICON}</span>
+          Tray
+        </span>
+        <div class="tray-slots" data-r="tray-slots"></div>
+        <span class="tray-cap-chip" data-r="tray-cap">0 / 1</span>
+      </div>
+
       <footer class="controls-strip">
         <span class="ctrl-chip"><kbd>WASD</kbd> Move</span>
         <span class="ctrl-chip"><kbd>Shift</kbd> Run</span>
@@ -369,6 +416,9 @@ export class CafeHud {
     this.camBtn = q<HTMLButtonElement>('[data-act="cam"]');
     this.camLabelEl = q('[data-r="cam-label"]');
     this.heldEl = q('[data-r="held"]');
+    this.trayBarEl = q('[data-r="tray-bar"]');
+    this.traySlotsEl = q('[data-r="tray-slots"]');
+    this.trayCapEl = q('[data-r="tray-cap"]');
     this.ticketsEl = q('[data-r="tickets"]');
     this.toastEl = q('[data-role="toast"]');
     this.toastTextEl = q('[data-role="toast-text"]');
@@ -568,6 +618,14 @@ export class CafeHud {
       heldItemLabel: formatHeldLabel(snapshot),
       heldBurnt: snapshot.heldItem === 'burnt_item',
       heldPerfect: Boolean(snapshot.heldPerfect) && snapshot.heldItem !== 'burnt_item',
+      trayLevel: snapshot.trayLevel,
+      maxCarryCapacity: snapshot.maxCarryCapacity,
+      carriedItems: snapshot.carriedItems.map((item) => ({
+        id: item.id,
+        kind: item.kind,
+        label: item.label,
+        quality: item.quality,
+      })),
       lowStockWarning: snapshot.lowStockKeys.length > 0,
       activeQuest: snapshot.activeQuest,
       orders,
@@ -692,6 +750,49 @@ export class CafeHud {
         this.triggerPop(this.heldEl);
       } else {
         this.heldEl.hidden = true;
+      }
+    }
+
+    const trayItems = snap.carriedItems.slice(0, snap.maxCarryCapacity);
+    const trayKey = [
+      snap.trayLevel,
+      snap.maxCarryCapacity,
+      snap.carriedItems
+        .map((item) => `${item.id}:${item.kind}:${item.label}:${item.quality}`)
+        .join(','),
+    ].join('|');
+    if (trayKey !== this.lastTrayKey) {
+      this.lastTrayKey = trayKey;
+      const showTrayBar = snap.carriedItems.length > 0 || snap.trayLevel > 0;
+      this.trayBarEl.hidden = !showTrayBar;
+      if (showTrayBar) {
+        this.trayBarEl.classList.toggle('is-unlocked', snap.trayLevel > 0);
+        this.trayBarEl.title = `Serving Tray Lv. ${snap.trayLevel} · Carry up to ${snap.maxCarryCapacity} items`;
+        this.trayCapEl.textContent = `${snap.carriedItems.length} / ${snap.maxCarryCapacity}`;
+        const slots: string[] = [];
+        for (let i = 0; i < snap.maxCarryCapacity; i += 1) {
+          const item = trayItems[i];
+          if (!item) {
+            slots.push('<span class="tray-slot is-empty" aria-hidden="true"></span>');
+            continue;
+          }
+          const stateClass =
+            item.quality === 'burnt'
+              ? ' is-burnt'
+              : item.quality === 'perfect'
+                ? ' is-perfect'
+                : '';
+          const star = item.quality === 'perfect' ? '<span class="tray-slot-star" aria-hidden="true">★</span>' : '';
+          slots.push(
+            `<span class="tray-slot${stateClass}" title="${escapeHtml(item.label)}">` +
+              `<span class="tray-slot-ico">${getCarriedItemIcon(item)}</span>` +
+              `<span class="tray-slot-name">${escapeHtml(item.label)}</span>` +
+              star +
+              `</span>`,
+          );
+        }
+        this.traySlotsEl.innerHTML = slots.join('');
+        this.triggerPop(this.trayBarEl);
       }
     }
 

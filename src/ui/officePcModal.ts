@@ -13,11 +13,12 @@ import type {
   OfficeWorkerTier,
 } from '../game/types.ts';
 
-type TabKey = 'inventory' | 'cafeStaff' | 'officeStaff' | 'overview';
+type TabKey = 'inventory' | 'upgrades' | 'cafeStaff' | 'officeStaff' | 'overview';
 
 export interface OfficePcModalCallbacks {
   onClose: () => void;
   onBuyInventory: (key: InventoryKey) => void;
+  onUpgradeTray: () => void;
   onHireCafeStaff: (role: CafeStaffRole) => void;
   onToggleCafeStaff: (role: CafeStaffRole) => void;
   onUnlockDesk: () => void;
@@ -46,6 +47,7 @@ const PC_ICONS = {
   staff: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="#FDE68A" stroke="#0B1324" stroke-width="2"/><path d="M5 19.5c0-3.4 3.1-5.8 7-5.8s7 2.4 7 5.8" fill="#7DD3FC" stroke="#0B1324" stroke-width="2" stroke-linecap="round"/></svg>`,
   office: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2.5" fill="#FDE047" stroke="#0B1324" stroke-width="2"/><path d="M8.5 8V6a2 2 0 012-2h3a2 2 0 012 2v2M3 13h18" stroke="#0B1324" stroke-width="2"/></svg>`,
   desk: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="9" width="18" height="4" rx="1.2" fill="#F59E0B" stroke="#0B1324" stroke-width="2"/><path d="M5.5 13v7M18.5 13v7M14 5h4v4h-4z" fill="#BAE6FD" stroke="#0B1324" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  tray: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2.5" y="8" width="19" height="9" rx="3" fill="#CBD5E1" stroke="#0B1324" stroke-width="2.2"/><path d="M5 11.5h14" stroke="#F8FAFC" stroke-width="1.8" stroke-linecap="round"/><path d="M6.5 17v2M17.5 17v2" stroke="#0B1324" stroke-width="2" stroke-linecap="round"/><circle cx="8.5" cy="5.8" r="1.5" fill="#FACC15" stroke="#0B1324" stroke-width="1.2"/><path d="M12 6.2l.5-1.8M15.5 5.8l-.3-1.5" stroke="#FACC15" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   chart: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="12" width="4" height="8" rx="1" fill="#A78BFA" stroke="#0B1324" stroke-width="1.8"/><rect x="10" y="8" width="4" height="12" rx="1" fill="#38BDF8" stroke="#0B1324" stroke-width="1.8"/><rect x="16.5" y="4" width="4" height="16" rx="1" fill="#4ADE80" stroke="#0B1324" stroke-width="1.8"/></svg>`,
 } as const;
 
@@ -154,6 +156,10 @@ export class OfficePcModal {
               <span class="tab-ico">${PC_ICONS.supplies}</span>
               <span>Supplies</span>
             </button>
+            <button type="button" class="pc-tab tab-upgrades" data-tab="upgrades">
+              <span class="tab-ico">${PC_ICONS.tray}</span>
+              <span>Upgrades</span>
+            </button>
             <button type="button" class="pc-tab tab-staff" data-tab="cafeStaff">
               <span class="tab-ico">${PC_ICONS.staff}</span>
               <span>Café Staff</span>
@@ -203,7 +209,7 @@ export class OfficePcModal {
       this.selectTab('overview');
     });
 
-    const tabs: TabKey[] = ['inventory', 'cafeStaff', 'officeStaff', 'overview'];
+    const tabs: TabKey[] = ['inventory', 'upgrades', 'cafeStaff', 'officeStaff', 'overview'];
     for (const tab of tabs) {
       const btn = this.backdrop.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`);
       if (!btn) continue;
@@ -272,6 +278,19 @@ export class OfficePcModal {
     if (this.activeTab === 'inventory') {
       return `inv:${INVENTORY_KEYS.map((k) => `${data.inventory[k]}:${data.cash >= INVENTORY_CATALOG[k].cost ? 1 : 0}`).join('|')}`;
     }
+    if (this.activeTab === 'upgrades') {
+      const t = data.trayUpgrade;
+      return [
+        `tray:${data.trayLevel}:${data.maxCarryCapacity}:${data.carriedItems.length}`,
+        t.level,
+        t.capacity,
+        t.nextLevel ?? 'max',
+        t.nextCapacity ?? 'max',
+        t.nextCost ?? 'max',
+        t.isMaxed ? 1 : 0,
+        data.cash >= (t.nextCost ?? Number.MAX_SAFE_INTEGER) ? 1 : 0,
+      ].join('|');
+    }
     if (this.activeTab === 'cafeStaff') {
       return `cafe:${data.cafeStaff.map((s) => `${s.id}:${s.hired ? 1 : 0}:${s.active ? 1 : 0}:${data.cash >= s.hireCost ? 1 : 0}`).join('|')}`;
     }
@@ -332,6 +351,8 @@ export class OfficePcModal {
     const id = btn.dataset.id ?? '';
     if (action === 'buy') {
       this.callbacks.onBuyInventory(id as InventoryKey);
+    } else if (action === 'upgrade-tray') {
+      this.callbacks.onUpgradeTray();
     } else if (action === 'hire-cafe') {
       this.callbacks.onHireCafeStaff(id as CafeStaffRole);
     } else if (action === 'toggle-cafe') {
@@ -392,6 +413,54 @@ export class OfficePcModal {
               </article>
             `;
           }).join('')}
+        </div>
+      `;
+      return;
+    }
+
+    if (this.activeTab === 'upgrades') {
+      const t = data.trayUpgrade;
+      const pct = t.maxLevel > 0 ? Math.round((t.level / t.maxLevel) * 100) : 0;
+      const capacityPct = Math.min(100, Math.round((t.capacity / 4) * 100));
+      const capacityPreview =
+        t.nextLevel !== null && t.nextCapacity !== null
+          ? `Carry ${t.capacity} \u2192 ${t.nextCapacity}`
+          : `Carry up to ${t.capacity} items`;
+      const btnClass = t.isMaxed ? 'is-gold' : t.canAfford ? 'is-ok' : '';
+      const btnLabel = t.isMaxed
+        ? 'MAXED'
+        : t.canAfford
+          ? `Upgrade \u00b7 $${(t.nextCost ?? 0).toLocaleString()}`
+          : `Need $${(t.nextCost ?? 0).toLocaleString()}`;
+      const disabled = t.isMaxed || !t.canAfford;
+      this.bodyEl.innerHTML = `
+        <div class="pc-grid is-upgrade">
+          <article class="pc-card is-upgrade-card ${t.isMaxed ? 'is-maxed' : ''}">
+            <div class="pc-card-head">
+              <span class="pc-item-ico is-tray">${PC_ICONS.tray}</span>
+              <div class="pc-card-titles">
+                <strong>Serving Tray</strong>
+                <div class="pc-badge-row">
+                  <span class="stock-pill pill-tray-level">Lv. ${t.level} / ${t.maxLevel}</span>
+                  <span class="stock-pill pill-buff">${escapeHtml(capacityPreview)}</span>
+                </div>
+              </div>
+            </div>
+            <p class="pc-desc">Upgrade your serving tray to carry more dishes at once. Stack ingredients, perfect dishes, and combo trays without running back and forth.${t.isMaxed ? ' Maximum capacity reached!' : ''}</p>
+            <div class="pc-bar is-tray-progress"><span style="width:${pct}%"></span></div>
+            <div class="pc-bar is-tray-capacity"><span style="width:${capacityPct}%"></span></div>
+            <div class="pc-card-footer">
+              <span class="pc-price-tag">${t.isMaxed ? 'Max Capacity' : t.nextCost !== null ? `$${t.nextCost.toLocaleString()}` : ''}</span>
+              <button
+                type="button"
+                class="pc-action-btn pc-tray-upgrade-btn ${btnClass}"
+                data-action="upgrade-tray"
+                ${disabled ? 'disabled' : ''}
+              >
+                ${btnLabel}
+              </button>
+            </div>
+          </article>
         </div>
       `;
       return;

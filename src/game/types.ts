@@ -83,6 +83,8 @@ export type CookingPhase = 'idle' | 'cooking' | 'perfect' | 'warning' | 'burnt';
 
 export type CookedItemQuality = 'normal' | 'perfect' | 'burnt';
 
+export type CarriedItemQuality = 'normal' | 'perfect' | 'burnt';
+
 export type CookingSlotId = 'fryer-1' | 'fryer-2' | 'grill-1' | 'grill-2';
 
 export type GrillQuality = 'raw' | 'undercooked' | 'good' | 'overcooked' | 'burnt';
@@ -110,6 +112,27 @@ export interface HeldTrayContents {
   quality: GrillQuality;
   drinkName?: string;
   perfect?: boolean;
+}
+
+export interface CarriedItem {
+  id: number;
+  kind: Exclude<HeldItemKind, 'none'>;
+  label: string;
+  quality: CarriedItemQuality;
+  heldQuality: GrillQuality;
+  drinkName?: string;
+  tray?: HeldTrayContents | null;
+}
+
+export interface ServingTrayUpgradeInfo {
+  level: number;
+  maxLevel: number;
+  capacity: number;
+  nextLevel: number | null;
+  nextCapacity: number | null;
+  nextCost: number | null;
+  isMaxed: boolean;
+  canAfford: boolean;
 }
 
 export interface AssemblyBoardState {
@@ -304,6 +327,14 @@ export interface PersistedCafeData {
   cleanliness: number;
   inventory: Partial<InventoryState>;
   kitchenHolding?: Partial<KitchenHoldingState>;
+  trayLevel?: number;
+  carriedItems?: CarriedItem[];
+  /** Legacy single-item carry snapshot fields migrated on load. */
+  heldItem?: HeldItemKind;
+  heldQuality?: GrillQuality;
+  heldPerfect?: boolean;
+  heldTray?: HeldTrayContents | null;
+  heldDrinkName?: string;
   hiredCafeStaff: Partial<Record<CafeStaffRole, { hired: boolean; active: boolean }>>;
   unlockedDesks: number;
   officeWorkers: Array<{ deskIndex: number; tier: OfficeWorkerTier }>;
@@ -338,6 +369,10 @@ export interface CafeHudSnapshot {
   heldQuality: GrillQuality;
   heldPerfect?: boolean;
   heldTray: HeldTrayContents | null;
+  trayLevel: number;
+  maxCarryCapacity: number;
+  carriedItems: CarriedItem[];
+  trayUpgrade: ServingTrayUpgradeInfo;
   assemblyBoard: AssemblyBoardState;
   activeTickets: CustomerOrder[];
   cookingSlots: CookingSlot[];
@@ -366,6 +401,10 @@ export interface OfficePcTabData {
   totalRevenue: number;
   totalServed: number;
   cleanliness: number;
+  trayLevel: number;
+  maxCarryCapacity: number;
+  carriedItems: CarriedItem[];
+  trayUpgrade: ServingTrayUpgradeInfo;
 }
 
 export interface BusinessInsight {

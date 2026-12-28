@@ -630,6 +630,7 @@ export class CafeEngine {
     this.world.updateCafeName(cafeName);
     if (gender !== this.playerGenderBuilt) {
       this.scene.remove(this.playerRig.root);
+      this.playerRig.dispose();
       this.playerGenderBuilt = gender;
       this.playerRig = this.createPlayerRig(gender);
       this.playerRig.root.position.copy(this.playerPos);
@@ -966,12 +967,8 @@ export class CafeEngine {
   }
 
   private syncDynamicWorld(dt: number): void {
-    // Sync player 3D held prop
-    this.playerRig.setHeldItem(
-      this.store.heldItem,
-      this.store.heldQuality,
-      this.store.heldTray,
-    );
+    // Sync player 3D serving tray + carried item meshes
+    this.playerRig.setCarriedItems(this.store.carriedItems, this.store.trayLevel);
 
     // World fixtures
     this.world.syncInventory(this.store.inventory, this.store.isMachineBrewing());
@@ -1193,6 +1190,7 @@ export class CafeEngine {
 
   private disposeCustomerVisual(vis: CustomerVisual): void {
     this.scene.remove(vis.rig.root);
+    vis.rig.dispose();
     vis.ticketSprite.visible = false;
     vis.ticketMat.dispose();
     vis.ticketTex.dispose();
@@ -1220,7 +1218,7 @@ export class CafeEngine {
           id: 'office-pc',
           keyLabel: 'E',
           actionLabel: 'Open Office PC',
-          detail: 'Inventory, café staff & MBA office growth team',
+          detail: 'Supplies, tray upgrades, staff & MBA office team',
         };
       }
     } else {
@@ -1249,19 +1247,52 @@ export class CafeEngine {
             detail: 'Pick up Raw Patty, Brioche Bun, or Wrapper',
           };
         } else if (distTrash <= 1.15 && distTrash <= nearestDist) {
+          const carrying = this.store.carriedItems.length > 0;
+          const hasBurnt = this.store.hasBurntCarriedItem();
           prompt = {
             id: 'trash',
             keyLabel: 'E',
-            actionLabel: this.store.heldItem !== 'none' ? 'Discard Held Item' : 'Trash Bin',
-            detail:
-              this.store.heldItem !== 'none'
-                ? `Toss ${this.store.getHeldLabel()}`
-                : 'Dispose burnt patties, fries, or waste here',
+            actionLabel: carrying
+              ? hasBurnt
+                ? 'Discard Burnt Item'
+                : 'Discard Held Item'
+              : 'Trash Bin',
+            detail: carrying
+              ? hasBurnt
+                ? 'Toss burnt item first — protects other dishes'
+                : `Toss ${this.store.getHeldLabel()}`
+              : 'Dispose burnt patties, fries, or waste here',
           };
         } else if (distAsm <= 1.5 && distAsm <= nearestDist) {
           const b = this.store.assemblyBoard;
           const hasBurger = b.hasWrapper && b.hasBun && b.hasPatty;
-          const held = this.store.heldItem;
+          const carried = this.store.carriedItems;
+          const carrying = carried.length > 0;
+          let placeableLabel = '';
+          for (let i = carried.length - 1; i >= 0; i -= 1) {
+            const item = carried[i];
+            if (!item || item.quality === 'burnt') continue;
+            if (item.kind === 'wrapper' && !b.hasWrapper) {
+              placeableLabel = 'Wrapper';
+              break;
+            }
+            if (item.kind === 'bun' && !b.hasBun) {
+              placeableLabel = 'Bun';
+              break;
+            }
+            if (item.kind === 'cooked_patty' && !b.hasPatty) {
+              placeableLabel = 'Patty';
+              break;
+            }
+            if (item.kind === 'fries_basket' && !b.hasFries) {
+              placeableLabel = 'Fries';
+              break;
+            }
+            if (item.kind === 'coffee_cup' && !b.hasCoffee) {
+              placeableLabel = 'Coffee';
+              break;
+            }
+          }
           const parts = [
             b.hasWrapper ? 'Wrap' : '',
             b.hasBun ? 'Bun' : '',
@@ -1271,13 +1302,13 @@ export class CafeEngine {
           ].filter(Boolean);
 
           let actionLabel = 'Assembly Pass';
-          if (held === 'wrapper' || held === 'bun' || held === 'cooked_patty' || held === 'fries_basket' || held === 'coffee_cup') {
-            actionLabel = `Place ${this.store.getHeldLabel()}`;
-          } else if (held === 'none' && (hasBurger || b.hasFries || b.hasCoffee)) {
+          if (placeableLabel) {
+            actionLabel = `Place ${placeableLabel}`;
+          } else if (!carrying && (hasBurger || b.hasFries || b.hasCoffee)) {
             actionLabel = 'Pick Up Order Tray';
-          } else if (held === 'none' && !b.hasWrapper) {
+          } else if (!carrying && !b.hasWrapper) {
             actionLabel = 'Lay Wrapper';
-          } else if (held === 'none' && !b.hasBun) {
+          } else if (!carrying && !b.hasBun) {
             actionLabel = 'Place Brioche Bun';
           }
 
@@ -1386,16 +1417,20 @@ export class CafeEngine {
           if (!spot) continue;
           const d = Math.hypot(px - spot.tableX, pz - spot.tableZ);
           if (d <= 2.3) {
+            const carriedCount = this.store.carriedItems.length;
             prompt = {
               id: 'table-serve',
               keyLabel: 'E',
               actionLabel:
-                this.store.heldItem !== 'none'
+                carriedCount > 0
                   ? `Serve Seat #${order.seatNumber}`
                   : order.status === 'needs_order'
                     ? `Take Seat #${order.seatNumber} Order`
                     : `Seat #${order.seatNumber}`,
-              detail: `${order.label} • Holding: ${this.store.getHeldLabel()}`,
+              detail:
+                carriedCount > 0
+                  ? `${order.label} • Carrying ${carriedCount}/${this.store.getMaxCarryCapacity()} (${this.store.getHeldLabel()})`
+                  : `${order.label} • Carry the matching dish`,
               targetSeatId: order.seatId,
             };
             break;
@@ -1442,6 +1477,11 @@ export class CafeEngine {
       this.disposeCustomerVisual(vis);
     }
     this.customerVisuals.clear();
+    for (const rig of this.staffRigs.values()) {
+      rig.dispose();
+    }
+    this.staffRigs.clear();
+    this.playerRig.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

@@ -1,7 +1,30 @@
 import * as THREE from 'three';
 import { tryLoadGlbCharacter } from './modelLoader.ts';
 import type { LoadedGlbCharacter } from './modelLoader.ts';
-import type { AnimClip, CharacterGender, GrillQuality, HeldItemKind, HeldTrayContents } from './types.ts';
+import type { AnimClip, CarriedItem, CharacterGender } from './types.ts';
+
+type CarriedSlotKind = CarriedItem['kind'];
+
+interface CarryMaterialSet {
+  cookedGood: THREE.MeshStandardMaterial;
+  cookedOvercooked: THREE.MeshStandardMaterial;
+  cookedUndercooked: THREE.MeshStandardMaterial;
+  cookedBurnt: THREE.MeshStandardMaterial;
+  glow: THREE.MeshBasicMaterial;
+}
+
+interface CarrySlotRig {
+  group: THREE.Group;
+  kinds: Record<CarriedSlotKind, THREE.Group>;
+  glow: THREE.Mesh;
+  pattyMesh: THREE.Mesh;
+  trayPattyMesh: THREE.Mesh;
+  trayParts: {
+    burger: THREE.Group;
+    fries: THREE.Group;
+    coffee: THREE.Group;
+  };
+}
 
 export interface CharacterRigOptions {
   gender: CharacterGender;
@@ -28,8 +51,12 @@ export class CharacterRig {
   private readonly rightLeg: THREE.Group;
   private readonly badgeMesh: THREE.Mesh | null = null;
   private readonly carryAnchor: THREE.Group;
-  private heldItem: HeldItemKind = 'none';
-  private heldPropKey = 'none';
+  private carryKey = '';
+  private hasCarry = false;
+  private carryBuilt = false;
+  private trayGroup: THREE.Group | null = null;
+  private carrySlots: CarrySlotRig[] = [];
+  private carryMats: CarryMaterialSet | null = null;
 
   private glbCharacter: LoadedGlbCharacter | null = null;
   private activeGlbClip: AnimClip | null = null;
@@ -280,108 +307,315 @@ export class CharacterRig {
     this.currentAnim = clip;
   }
 
-  public setHeldItem(
-    kind: HeldItemKind,
-    quality: GrillQuality = 'good',
-    tray: HeldTrayContents | null = null,
-  ): void {
-    const key = `${kind}:${quality}:${tray ? `${tray.hasBurger ? 1 : 0}${tray.hasFries ? 1 : 0}${tray.hasCoffee ? 1 : 0}` : ''}`;
-    if (key === this.heldPropKey) return;
-    this.heldPropKey = key;
-    this.heldItem = kind;
-
-    while (this.carryAnchor.children.length > 0) {
-      const child = this.carryAnchor.children.pop();
-      if (child) this.carryAnchor.remove(child);
-    }
-
-    if (kind === 'none') return;
+  private ensureCarryRig(): void {
+    if (this.carryBuilt) return;
+    this.carryBuilt = true;
 
     const bunMat = new THREE.MeshStandardMaterial({ color: 0xd99b52, roughness: 0.8 });
     const rawMat = new THREE.MeshStandardMaterial({ color: 0xe88b84, roughness: 0.72 });
-    const cookedMat = new THREE.MeshStandardMaterial({
-      color: quality === 'burnt' ? 0x1f1916 : quality === 'overcooked' ? 0x3b2316 : quality === 'undercooked' ? 0xb86f5c : 0x6d3b1d,
-      roughness: 0.78,
-    });
+    const cookedGood = new THREE.MeshStandardMaterial({ color: 0x6d3b1d, roughness: 0.78 });
+    const cookedOvercooked = new THREE.MeshStandardMaterial({ color: 0x3b2316, roughness: 0.8 });
+    const cookedUndercooked = new THREE.MeshStandardMaterial({ color: 0xb86f5c, roughness: 0.78 });
+    const cookedBurnt = new THREE.MeshStandardMaterial({ color: 0x1f1916, roughness: 0.92 });
+    const trayDarkMat = new THREE.MeshStandardMaterial({ color: 0x0b1324, roughness: 0.45, metalness: 0.35 });
+    const trayMetalMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.24, metalness: 0.72 });
     const trayMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.48 });
     const friesMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.65 });
     const wrapperMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.85 });
+    const cupMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+    const basketMetalMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.35,
+      metalness: 0.8,
+    });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0xc92a2a, roughness: 0.45 });
+    const charMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.95 });
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.carryMats = {
+      cookedGood,
+      cookedOvercooked,
+      cookedUndercooked,
+      cookedBurnt,
+      glow: glowMat,
+    };
 
-    if (kind === 'raw_patty' || kind === 'cooked_patty') {
-      const disc = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.18, 0.06, 14),
-        kind === 'raw_patty' ? rawMat : cookedMat,
-      );
-      disc.castShadow = true;
-      this.carryAnchor.add(disc);
-    } else if (kind === 'bun') {
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 8), bunMat);
+    const makeRoundedRect = (w: number, h: number, r: number): THREE.Shape => {
+      const shape = new THREE.Shape();
+      const x = -w / 2;
+      const y = -h / 2;
+      shape.moveTo(x + r, y);
+      shape.lineTo(x + w - r, y);
+      shape.quadraticCurveTo(x + w, y, x + w, y + r);
+      shape.lineTo(x + w, y + h - r);
+      shape.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      shape.lineTo(x + r, y + h);
+      shape.quadraticCurveTo(x, y + h, x, y + h - r);
+      shape.lineTo(x, y + r);
+      shape.quadraticCurveTo(x, y, x + r, y);
+      return shape;
+    };
+
+    const rimGeom = new THREE.ExtrudeGeometry(makeRoundedRect(0.68, 0.46, 0.09), {
+      depth: 0.03,
+      bevelEnabled: true,
+      bevelSize: 0.012,
+      bevelThickness: 0.012,
+      bevelSegments: 2,
+      curveSegments: 6,
+    });
+    rimGeom.translate(0, 0, -0.015);
+    const baseGeom = new THREE.ExtrudeGeometry(makeRoundedRect(0.6, 0.38, 0.075), {
+      depth: 0.024,
+      bevelEnabled: true,
+      bevelSize: 0.008,
+      bevelThickness: 0.008,
+      bevelSegments: 1,
+      curveSegments: 6,
+    });
+    baseGeom.translate(0, 0, -0.012);
+
+    const trayGroup = new THREE.Group();
+    trayGroup.position.set(0, 0.02, 0.03);
+    const rim = new THREE.Mesh(rimGeom, trayDarkMat);
+    rim.rotation.x = -Math.PI / 2;
+    rim.castShadow = true;
+    rim.receiveShadow = true;
+    const base = new THREE.Mesh(baseGeom, trayMetalMat);
+    base.rotation.x = -Math.PI / 2;
+    base.position.y = 0.012;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    trayGroup.add(rim, base);
+    trayGroup.visible = false;
+    this.carryAnchor.add(trayGroup);
+    this.trayGroup = trayGroup;
+
+    const pattyGeom = new THREE.CylinderGeometry(0.18, 0.18, 0.06, 14);
+    const bunGeom = new THREE.SphereGeometry(0.16, 12, 8);
+    const wrapperGeom = new THREE.BoxGeometry(0.32, 0.02, 0.28);
+    const basketGeom = new THREE.BoxGeometry(0.28, 0.16, 0.22);
+    const friesGeom = new THREE.BoxGeometry(0.23, 0.14, 0.17);
+    const gripGeom = new THREE.BoxGeometry(0.06, 0.04, 0.18);
+    const cupGeom = new THREE.CylinderGeometry(0.085, 0.065, 0.24, 12);
+    const sleeveGeom = new THREE.CylinderGeometry(0.08, 0.072, 0.09, 12);
+    const lidGeom = new THREE.CylinderGeometry(0.09, 0.09, 0.03, 12);
+    const burntGeom = new THREE.DodecahedronGeometry(0.16, 0);
+    const plateGeom = new THREE.BoxGeometry(0.56, 0.035, 0.36);
+    const paperGeom = new THREE.BoxGeometry(0.24, 0.02, 0.22);
+    const miniPattyBotGeom = new THREE.CylinderGeometry(0.1, 0.1, 0.04, 12);
+    const miniPattyGeom = new THREE.CylinderGeometry(0.098, 0.098, 0.04, 12);
+    const miniBunTopGeom = new THREE.SphereGeometry(0.1, 12, 8);
+    const miniFriesGeom = new THREE.BoxGeometry(0.14, 0.16, 0.12);
+    const miniCupGeom = new THREE.CylinderGeometry(0.06, 0.048, 0.18, 10);
+    const glowGeom = new THREE.RingGeometry(0.07, 0.22, 18);
+
+    for (let i = 0; i < 4; i += 1) {
+      const slot = new THREE.Group();
+      slot.visible = false;
+
+      const rawGroup = new THREE.Group();
+      const rawPatty = new THREE.Mesh(pattyGeom, rawMat);
+      rawPatty.position.y = 0.03;
+      rawPatty.castShadow = true;
+      rawGroup.add(rawPatty);
+
+      const cookedGroup = new THREE.Group();
+      const cookedPatty = new THREE.Mesh(pattyGeom, cookedGood);
+      cookedPatty.position.y = 0.03;
+      cookedPatty.castShadow = true;
+      cookedGroup.add(cookedPatty);
+
+      const bunGroup = new THREE.Group();
+      const bun = new THREE.Mesh(bunGeom, bunMat);
       bun.scale.y = 0.68;
+      bun.position.y = 0.11;
       bun.castShadow = true;
-      this.carryAnchor.add(bun);
-    } else if (kind === 'wrapper') {
-      const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.02, 0.28), wrapperMat);
-      this.carryAnchor.add(sheet);
-    } else if (kind === 'fries_basket') {
-      const basket = new THREE.Mesh(
-        new THREE.BoxGeometry(0.28, 0.16, 0.22),
-        new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.8 }),
+      bunGroup.add(bun);
+
+      const wrapperGroup = new THREE.Group();
+      const sheet = new THREE.Mesh(wrapperGeom, wrapperMat);
+      sheet.position.y = 0.012;
+      wrapperGroup.add(sheet);
+
+      const friesGroup = new THREE.Group();
+      const basket = new THREE.Mesh(basketGeom, basketMetalMat);
+      basket.position.y = 0.08;
+      basket.castShadow = true;
+      const friesFill = new THREE.Mesh(friesGeom, friesMat);
+      friesFill.position.y = 0.13;
+      const grip = new THREE.Mesh(gripGeom, gripMat);
+      grip.position.set(0, 0.14, -0.18);
+      friesGroup.add(basket, friesFill, grip);
+
+      const coffeeGroup = new THREE.Group();
+      const cup = new THREE.Mesh(cupGeom, cupMat);
+      cup.position.y = 0.12;
+      cup.castShadow = true;
+      const sleeve = new THREE.Mesh(sleeveGeom, bunMat);
+      sleeve.position.y = 0.11;
+      const lid = new THREE.Mesh(lidGeom, trayMat);
+      lid.position.y = 0.25;
+      coffeeGroup.add(cup, sleeve, lid);
+
+      const burntGroup = new THREE.Group();
+      const charLump = new THREE.Mesh(burntGeom, charMat);
+      charLump.scale.set(1.2, 0.65, 1.0);
+      charLump.position.y = 0.104;
+      charLump.castShadow = true;
+      burntGroup.add(charLump);
+
+      const burgerGroup = new THREE.Group();
+      const burgerPlate = new THREE.Mesh(plateGeom, trayMat);
+      burgerPlate.position.y = 0.018;
+      burgerPlate.castShadow = true;
+      const burgerPart = new THREE.Group();
+      const burgerPaper = new THREE.Mesh(paperGeom, wrapperMat);
+      burgerPaper.position.set(-0.12, 0.04, 0);
+      const burgerBot = new THREE.Mesh(miniPattyBotGeom, bunMat);
+      burgerBot.position.set(-0.12, 0.065, 0);
+      const burgerPat = new THREE.Mesh(miniPattyGeom, cookedGood);
+      burgerPat.position.set(-0.12, 0.105, 0);
+      const burgerTop = new THREE.Mesh(miniBunTopGeom, bunMat);
+      burgerTop.scale.y = 0.55;
+      burgerTop.position.set(-0.12, 0.145, 0);
+      burgerPart.add(burgerPaper, burgerBot, burgerPat, burgerTop);
+      const friesPart = new THREE.Group();
+      const miniFries = new THREE.Mesh(miniFriesGeom, friesMat);
+      miniFries.position.set(0.12, 0.13, -0.05);
+      friesPart.add(miniFries);
+      const coffeePart = new THREE.Group();
+      const miniCup = new THREE.Mesh(miniCupGeom, cupMat);
+      miniCup.position.set(0.16, 0.13, 0.09);
+      coffeePart.add(miniCup);
+      burgerGroup.add(burgerPlate, burgerPart, friesPart, coffeePart);
+
+      const glow = new THREE.Mesh(glowGeom, glowMat);
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.y = 0.045;
+      glow.visible = false;
+
+      slot.add(
+        rawGroup,
+        cookedGroup,
+        bunGroup,
+        wrapperGroup,
+        friesGroup,
+        coffeeGroup,
+        burntGroup,
+        burgerGroup,
+        glow,
       );
-      const fries = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.14, 0.17), friesMat);
-      fries.position.y = 0.06;
-      const grip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.04, 0.18),
-        new THREE.MeshStandardMaterial({ color: 0xc92a2a, roughness: 0.45 }),
-      );
-      grip.position.set(0, 0.1, -0.18);
-      this.carryAnchor.add(basket, fries, grip);
-    } else if (kind === 'coffee_cup') {
-      const cup = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.085, 0.065, 0.24, 12),
-        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
-      );
-      cup.position.y = 0.08;
-      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.072, 0.09, 12), bunMat);
-      sleeve.position.y = 0.07;
-      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.03, 12), trayMat);
-      lid.position.y = 0.21;
-      this.carryAnchor.add(cup, sleeve, lid);
-    } else if (kind === 'burnt_item') {
-      const lump = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.16, 0),
-        new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.95 }),
-      );
-      lump.scale.set(1.2, 0.65, 1.0);
-      this.carryAnchor.add(lump);
-    } else if (kind === 'burger_tray') {
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.035, 0.36), trayMat);
-      plate.castShadow = true;
-      this.carryAnchor.add(plate);
-      if (tray?.hasBurger) {
-        const paper = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.02, 0.22), wrapperMat);
-        paper.position.set(-0.12, 0.025, 0);
-        const bot = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.04, 12), bunMat);
-        bot.position.set(-0.12, 0.05, 0);
-        const pat = new THREE.Mesh(new THREE.CylinderGeometry(0.098, 0.098, 0.04, 12), cookedMat);
-        pat.position.set(-0.12, 0.09, 0);
-        const top = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), bunMat);
-        top.scale.y = 0.55;
-        top.position.set(-0.12, 0.13, 0);
-        this.carryAnchor.add(paper, bot, pat, top);
+      this.carryAnchor.add(slot);
+      this.carrySlots.push({
+        group: slot,
+        kinds: {
+          raw_patty: rawGroup,
+          cooked_patty: cookedGroup,
+          bun: bunGroup,
+          wrapper: wrapperGroup,
+          fries_basket: friesGroup,
+          burger_tray: burgerGroup,
+          coffee_cup: coffeeGroup,
+          burnt_item: burntGroup,
+        },
+        glow,
+        pattyMesh: cookedPatty,
+        trayPattyMesh: burgerPat,
+        trayParts: {
+          burger: burgerPart,
+          fries: friesPart,
+          coffee: coffeePart,
+        },
+      });
+    }
+  }
+
+  public setCarriedItems(items: readonly CarriedItem[], trayLevel: number): void {
+    const clipped = items.slice(0, 4);
+    const key = `${trayLevel}|${clipped
+      .map(
+        (item) =>
+          `${item.id}:${item.kind}:${item.quality}:${item.heldQuality}:${
+            item.tray
+              ? `${item.tray.hasBurger ? 1 : 0}${item.tray.hasFries ? 1 : 0}${item.tray.hasCoffee ? 1 : 0}:${item.tray.quality}`
+              : ''
+          }:${item.drinkName ?? ''}`,
+      )
+      .join(',')}`;
+    if (key === this.carryKey) return;
+    this.carryKey = key;
+    this.hasCarry = clipped.length > 0;
+
+    this.ensureCarryRig();
+    const mats = this.carryMats;
+    if (!mats) return;
+
+    const showTray = trayLevel >= 1;
+    if (this.trayGroup) this.trayGroup.visible = showTray;
+
+    if (clipped.length === 0) {
+      for (const slot of this.carrySlots) slot.group.visible = false;
+      return;
+    }
+    const count = clipped.length;
+
+    for (let i = 0; i < this.carrySlots.length; i += 1) {
+      const slot = this.carrySlots[i];
+      if (!slot) continue;
+      if (i >= count) {
+        slot.group.visible = false;
+        continue;
       }
-      if (tray?.hasFries) {
-        const box = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.12), friesMat);
-        box.position.set(0.12, 0.095, -0.05);
-        this.carryAnchor.add(box);
+      const item = clipped[i];
+      if (!item) continue;
+      const displayKind: CarriedSlotKind = item.quality === 'burnt' ? 'burnt_item' : item.kind;
+      slot.group.visible = true;
+
+      if (showTray) {
+        let x = 0;
+        let z = 0.01;
+        let itemScale = 0.72;
+        if (count === 2) {
+          x = i === 0 ? -0.155 : 0.155;
+        } else if (count >= 3) {
+          x = i % 2 === 0 ? -0.15 : 0.15;
+          z = i < 2 ? -0.1 : 0.1;
+          itemScale = 0.56;
+        }
+        slot.group.position.set(x, 0.05, z);
+        slot.group.scale.setScalar(displayKind === 'burger_tray' ? Math.min(itemScale, 0.5) : itemScale);
+      } else {
+        slot.group.position.set(0, -0.03, 0.01);
+        slot.group.scale.setScalar(displayKind === 'burger_tray' ? 0.9 : 1);
       }
-      if (tray?.hasCoffee) {
-        const cup = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.06, 0.048, 0.18, 10),
-          new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 }),
-        );
-        cup.position.set(0.16, 0.1, 0.09);
-        this.carryAnchor.add(cup);
+
+      for (const kind of Object.keys(slot.kinds) as CarriedSlotKind[]) {
+        slot.kinds[kind].visible = kind === displayKind;
       }
+
+      const qualityMat =
+        item.heldQuality === 'overcooked'
+          ? mats.cookedOvercooked
+          : item.heldQuality === 'undercooked'
+            ? mats.cookedUndercooked
+            : item.heldQuality === 'burnt'
+              ? mats.cookedBurnt
+              : mats.cookedGood;
+      slot.pattyMesh.material = qualityMat;
+      slot.trayPattyMesh.material = qualityMat;
+
+      const tray = item.tray;
+      slot.trayParts.burger.visible = Boolean(tray?.hasBurger);
+      slot.trayParts.fries.visible = Boolean(tray?.hasFries);
+      slot.trayParts.coffee.visible = Boolean(tray?.hasCoffee);
+      slot.glow.visible = item.quality === 'perfect';
     }
   }
 
@@ -402,7 +636,7 @@ export class CharacterRig {
     }
 
     const anim = this.currentAnim;
-    const isCarrying = this.heldItem !== 'none';
+    const isCarrying = this.hasCarry;
     const speed =
       anim === 'run' ? 12.5 : anim === 'walk' ? 7.8 : anim === 'work' ? 6.5 : 2.2;
     this.phase += dt * speed;
@@ -473,5 +707,27 @@ export class CharacterRig {
     if (this.badgeMesh) {
       this.badgeMesh.visible = true;
     }
+  }
+
+  public dispose(): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    this.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.geometry) geometries.add(obj.geometry);
+        const mat = obj.material;
+        if (Array.isArray(mat)) {
+          for (const m of mat) materials.add(m);
+        } else if (mat) {
+          materials.add(mat);
+        }
+      }
+    });
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
+    this.carrySlots = [];
+    this.trayGroup = null;
+    this.carryMats = null;
+    this.carryBuilt = false;
   }
 }

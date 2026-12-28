@@ -6,6 +6,9 @@ import {
   OFFICE_DESK_SPOTS,
   OFFICE_WORKER_CATALOG,
   SEAT_SPOTS,
+  SERVING_TRAY_CAPACITIES,
+  SERVING_TRAY_MAX_LEVEL,
+  SERVING_TRAY_UPGRADE_COSTS,
   STORAGE_KEY,
   ZONES,
 } from './constants.ts';
@@ -22,6 +25,8 @@ import type {
   CafeStaffRole,
   CafeToast,
   CameraMode,
+  CarriedItem,
+  CarriedItemQuality,
   CharacterGender,
   CookingPhase,
   CookingSlot,
@@ -46,6 +51,7 @@ import type {
   OrderTicketType,
   PersistedCafeData,
   SeatRuntime,
+  ServingTrayUpgradeInfo,
 } from './types.ts';
 
 const SHIRT_PALETTE = [0x3b82f6, 0xec4899, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xef4444, 0x0ea5e9] as const;
@@ -251,6 +257,54 @@ function resetCookingSlot(slot: CookingSlot): void {
   slot.itemQuality = 'normal';
 }
 
+const CARRIED_ITEM_KINDS: readonly Exclude<HeldItemKind, 'none'>[] = [
+  'raw_patty',
+  'bun',
+  'wrapper',
+  'cooked_patty',
+  'fries_basket',
+  'burger_tray',
+  'coffee_cup',
+  'burnt_item',
+];
+
+function isCarriedItemKind(value: unknown): value is Exclude<HeldItemKind, 'none'> {
+  return typeof value === 'string' && (CARRIED_ITEM_KINDS as readonly string[]).includes(value);
+}
+
+function isGrillQuality(value: unknown): value is GrillQuality {
+  return (
+    value === 'raw' ||
+    value === 'undercooked' ||
+    value === 'good' ||
+    value === 'overcooked' ||
+    value === 'burnt'
+  );
+}
+
+function sanitizeCarriedQuality(value: unknown): CarriedItemQuality {
+  if (value === 'perfect' || value === 'burnt') return value;
+  return 'normal';
+}
+
+function sanitizeTrayContents(value: unknown): HeldTrayContents | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<HeldTrayContents>;
+  const hasBurger = Boolean(raw.hasBurger);
+  const hasFries = Boolean(raw.hasFries);
+  const hasCoffee = Boolean(raw.hasCoffee);
+  if (!hasBurger && !hasFries && !hasCoffee) return null;
+  const quality: GrillQuality = isGrillQuality(raw.quality) ? raw.quality : 'good';
+  return {
+    hasBurger,
+    hasFries,
+    hasCoffee,
+    quality,
+    ...(typeof raw.drinkName === 'string' && raw.drinkName.length > 0 ? { drinkName: raw.drinkName } : {}),
+    ...(raw.perfect !== undefined ? { perfect: Boolean(raw.perfect) } : {}),
+  };
+}
+
 function moveToward(
   x: number,
   z: number,
@@ -332,6 +386,8 @@ export class CafeStore {
   public heldPerfect = false;
   public heldTray: HeldTrayContents | null = null;
   public heldDrinkName = '';
+  public trayLevel = 0;
+  public carriedItems: CarriedItem[] = [];
   public assemblyBoard: AssemblyBoardState = emptyAssemblyBoard();
   public espressoDisplay: EspressoDisplayState = { phase: 'idle', progress: 0 };
   public daySummary: DaySummary | null = null;
@@ -363,6 +419,7 @@ export class CafeStore {
   private nextOrderId = 1;
   private nextWorkerId = 1;
   private nextToastId = 1;
+  private nextCarriedItemId = 1;
   private spawnTimer = 2.0;
   private saveTimer = 0;
   private wageTimer = 0;
@@ -437,6 +494,9 @@ export class CafeStore {
       cookedPatties: 0,
       assembledTrays: 0,
     };
+    this.trayLevel = 0;
+    this.carriedItems = [];
+    this.nextCarriedItemId = 1;
     this.heldItem = 'none';
     this.heldQuality = 'raw';
     this.heldPerfect = false;
@@ -542,6 +602,354 @@ export class CafeStore {
 
   public getXpToNext(): number {
     return 100 + (this.level - 1) * 60;
+  }
+
+  public getMaxCarryCapacity(): number {
+    const level = clamp(Math.floor(this.trayLevel), 0, SERVING_TRAY_MAX_LEVEL);
+    return SERVING_TRAY_CAPACITIES[level] ?? 1;
+  }
+
+  public getTrayUpgradeInfo(): ServingTrayUpgradeInfo {
+    const level = clamp(Math.floor(this.trayLevel), 0, SERVING_TRAY_MAX_LEVEL);
+    const capacity = SERVING_TRAY_CAPACITIES[level] ?? 1;
+    const isMaxed = level >= SERVING_TRAY_MAX_LEVEL;
+    const nextLevel = isMaxed ? null : level + 1;
+    const nextCapacity = nextLevel !== null ? (SERVING_TRAY_CAPACITIES[nextLevel] ?? capacity) : null;
+    const nextCost = isMaxed ? null : (SERVING_TRAY_UPGRADE_COSTS[level] ?? null);
+    return {
+      level,
+      maxLevel: SERVING_TRAY_MAX_LEVEL,
+      capacity,
+      nextLevel,
+      nextCapacity,
+      nextCost,
+      isMaxed,
+      canAfford: nextCost !== null && this.cash >= nextCost,
+    };
+  }
+
+  public hasCarriedItem(kind: Exclude<HeldItemKind, 'none'>): boolean {
+    return this.carriedItems.some((item) => item.kind === kind);
+  }
+
+  public hasBurntCarriedItem(): boolean {
+    return this.carriedItems.some((item) => item.quality === 'burnt');
+  }
+
+  public isTrayFull(): boolean {
+    return this.carriedItems.length >= this.getMaxCarryCapacity();
+  }
+
+  private syncLegacyHeldFields(): void {
+    const top = this.carriedItems[this.carriedItems.length - 1] ?? null;
+    if (!top) {
+      this.heldItem = 'none';
+      this.heldQuality = 'raw';
+      this.heldPerfect = false;
+      this.heldTray = null;
+      this.heldDrinkName = '';
+      return;
+    }
+    this.heldItem = top.quality === 'burnt' ? 'burnt_item' : top.kind;
+    this.heldQuality = top.heldQuality;
+    this.heldPerfect = top.quality === 'perfect';
+    this.heldTray = top.kind === 'burger_tray' && top.tray ? { ...top.tray } : null;
+    this.heldDrinkName = top.drinkName ?? '';
+  }
+
+  private getCarriedItemDisplayLabel(item: CarriedItem): string {
+    if (item.quality === 'burnt') {
+      if (item.kind === 'cooked_patty') return 'Burnt Patty (Trash!)';
+      if (item.kind === 'fries_basket') return 'Burnt Fries (Trash!)';
+      return 'Burnt Item (Trash!)';
+    }
+    switch (item.kind) {
+      case 'raw_patty':
+        return 'Raw Patty';
+      case 'bun':
+        return 'Brioche Bun';
+      case 'wrapper':
+        return 'Burger Wrapper';
+      case 'cooked_patty':
+        return `Patty (${item.heldQuality})`;
+      case 'fries_basket':
+        return 'Fries Basket';
+      case 'burger_tray':
+        return item.tray
+          ? [
+              item.tray.hasBurger ? `Burger (${item.tray.quality})` : '',
+              item.tray.hasFries ? 'Fries' : '',
+              item.tray.hasCoffee ? 'Coffee' : '',
+            ]
+              .filter(Boolean)
+              .join(' + ')
+          : 'Order Tray';
+      case 'coffee_cup':
+        return item.drinkName || 'Coffee Cup';
+      case 'burnt_item':
+        return 'Burnt Item (Trash!)';
+      default:
+        return 'Item';
+    }
+  }
+
+  private getTrayShortLabel(tray: HeldTrayContents): string {
+    const parts: string[] = [];
+    if (tray.hasBurger) parts.push('Burger');
+    if (tray.hasFries) parts.push('Fries');
+    if (tray.hasCoffee) parts.push('Coffee');
+    if (parts.length === 0) return 'Order Tray';
+    if (parts.length === 1) return parts[0] ?? 'Order Tray';
+    return 'Combo';
+  }
+
+  private buildCarriedShortLabel(
+    kind: Exclude<HeldItemKind, 'none'>,
+    tray: HeldTrayContents | null,
+  ): string {
+    switch (kind) {
+      case 'raw_patty':
+        return 'Raw Patty';
+      case 'bun':
+        return 'Bun';
+      case 'wrapper':
+        return 'Wrapper';
+      case 'cooked_patty':
+        return 'Patty';
+      case 'fries_basket':
+        return 'Fries';
+      case 'coffee_cup':
+        return 'Coffee';
+      case 'burnt_item':
+        return 'Burnt';
+      case 'burger_tray':
+        return tray ? this.getTrayShortLabel(tray) : 'Tray';
+      default:
+        return 'Item';
+    }
+  }
+
+  private createCarriedItem(input: {
+    kind: Exclude<HeldItemKind, 'none'>;
+    quality: CarriedItemQuality;
+    heldQuality?: GrillQuality;
+    drinkName?: string;
+    tray?: HeldTrayContents | null;
+  }): CarriedItem {
+    const tray = input.tray ? { ...input.tray } : null;
+    const heldQuality: GrillQuality =
+      input.heldQuality ??
+      (input.quality === 'burnt'
+        ? 'burnt'
+        : tray
+          ? tray.quality
+          : input.kind === 'raw_patty' || input.kind === 'bun' || input.kind === 'wrapper'
+            ? 'raw'
+            : 'good');
+    const item: CarriedItem = {
+      id: this.nextCarriedItemId++,
+      kind: input.kind,
+      label: input.quality === 'burnt' ? 'Burnt' : this.buildCarriedShortLabel(input.kind, tray),
+      quality: input.quality,
+      heldQuality,
+      ...(input.drinkName ? { drinkName: input.drinkName } : {}),
+      ...(tray ? { tray } : {}),
+    };
+    return item;
+  }
+
+  private appendCarriedItem(input: {
+    kind: Exclude<HeldItemKind, 'none'>;
+    quality: CarriedItemQuality;
+    heldQuality?: GrillQuality;
+    drinkName?: string;
+    tray?: HeldTrayContents | null;
+  }): CarriedItem {
+    const item = this.createCarriedItem(input);
+    this.carriedItems.push(item);
+    this.syncLegacyHeldFields();
+    return item;
+  }
+
+  private canPickUpCarriedItem(): boolean {
+    if (this.carriedItems.length < this.getMaxCarryCapacity()) return true;
+    soundManager.playError();
+    this.pushToast(
+      `Tray full (${this.carriedItems.length}/${this.getMaxCarryCapacity()})! Serve or trash an item.`,
+      'warn',
+    );
+    return false;
+  }
+
+  private removeCarriedItemAt(index: number): CarriedItem | null {
+    if (index < 0 || index >= this.carriedItems.length) return null;
+    const [removed] = this.carriedItems.splice(index, 1);
+    this.syncLegacyHeldFields();
+    return removed ?? null;
+  }
+
+  private copyCarriedItemsForSnapshot(): CarriedItem[] {
+    return this.carriedItems.map((item) => {
+      const tray = item.tray ? { ...item.tray } : null;
+      return {
+        ...item,
+        ...(tray ? { tray } : {}),
+      };
+    });
+  }
+
+  private getCarriedItemTray(item: CarriedItem): HeldTrayContents {
+    if (item.kind === 'burger_tray' && item.tray) {
+      const tray = item.tray;
+      return {
+        hasBurger: tray.hasBurger,
+        hasFries: tray.hasFries,
+        hasCoffee: tray.hasCoffee,
+        quality: tray.quality,
+        ...(tray.drinkName ? { drinkName: tray.drinkName } : {}),
+        perfect: item.quality === 'perfect' && Boolean(tray.perfect) && tray.quality === 'good',
+      };
+    }
+    return {
+      hasBurger: item.kind === 'cooked_patty',
+      hasFries: item.kind === 'fries_basket',
+      hasCoffee: item.kind === 'coffee_cup',
+      quality: item.heldQuality,
+      ...(item.drinkName ? { drinkName: item.drinkName } : {}),
+      perfect: item.quality === 'perfect',
+    };
+  }
+
+  private getCarriedItemScore(item: CarriedItem): number {
+    if (item.quality === 'burnt') return -1;
+    let score = item.quality === 'perfect' ? 100 : 50;
+    const tray = this.getCarriedItemTray(item);
+    if (tray.quality === 'good') score += 10;
+    else if (tray.quality === 'overcooked' || tray.quality === 'undercooked') score += 4;
+    return score;
+  }
+
+  private trayMatchesOrder(tray: HeldTrayContents, order: CustomerOrder): boolean {
+    return (
+      (!order.needsBurger || tray.hasBurger) &&
+      (!order.needsFries || tray.hasFries) &&
+      (!order.needsCoffee || tray.hasCoffee)
+    );
+  }
+
+  private combineCarriedTrays(items: CarriedItem[]): HeldTrayContents {
+    const trays = items.map((item) => this.getCarriedItemTray(item));
+    const hasBurger = trays.some((tray) => tray.hasBurger);
+    const hasFries = trays.some((tray) => tray.hasFries);
+    const hasCoffee = trays.some((tray) => tray.hasCoffee);
+    const burgerTray = trays.find((tray) => tray.hasBurger);
+    const coffeeTray = trays.find((tray) => tray.hasCoffee);
+    const quality: GrillQuality = hasBurger ? (burgerTray?.quality ?? 'good') : 'good';
+    const perfect =
+      trays.length > 0 &&
+      trays.every((tray) => Boolean(tray.perfect)) &&
+      (!hasBurger || quality === 'good');
+    return {
+      hasBurger,
+      hasFries,
+      hasCoffee,
+      quality,
+      ...(coffeeTray?.drinkName ? { drinkName: coffeeTray.drinkName } : {}),
+      perfect,
+    };
+  }
+
+  private findServingSelection(order: CustomerOrder): {
+    indices: number[];
+    tray: HeldTrayContents;
+  } | null {
+    const candidates = this.carriedItems
+      .map((item, index) => ({ item, index }))
+      .filter((entry) => entry.item.quality !== 'burnt');
+    if (candidates.length === 0) return null;
+
+    let best: { indices: number[]; tray: HeldTrayContents; score: number } | null = null;
+    const total = 1 << candidates.length;
+    for (let mask = 1; mask < total; mask += 1) {
+      const chosen: { item: CarriedItem; index: number }[] = [];
+      for (let i = 0; i < candidates.length; i += 1) {
+        if ((mask & (1 << i)) !== 0) {
+          const entry = candidates[i];
+          if (entry) chosen.push(entry);
+        }
+      }
+      if (chosen.length === 0) continue;
+      if (best && chosen.length > best.indices.length) continue;
+      const tray = this.combineCarriedTrays(chosen.map((entry) => entry.item));
+      if (!this.trayMatchesOrder(tray, order)) continue;
+      const score = chosen.reduce((sum, entry) => sum + this.getCarriedItemScore(entry.item), 0);
+      const isBetter =
+        !best ||
+        chosen.length < best.indices.length ||
+        (chosen.length === best.indices.length &&
+          (score > best.score ||
+            (score === best.score && Boolean(tray.perfect) && !best.tray.perfect)));
+      if (isBetter) {
+        best = {
+          indices: chosen.map((entry) => entry.index),
+          tray,
+          score,
+        };
+      }
+    }
+    return best ? { indices: best.indices, tray: best.tray } : null;
+  }
+
+  private removeCarriedItemsAt(indices: number[]): void {
+    const unique = [...new Set(indices)].sort((a, b) => b - a);
+    for (const index of unique) {
+      if (index >= 0 && index < this.carriedItems.length) {
+        this.carriedItems.splice(index, 1);
+      }
+    }
+    this.syncLegacyHeldFields();
+  }
+
+  private findBestCoffeeCupIndex(): number {
+    let bestIndex = -1;
+    let bestScore = -Infinity;
+    for (let i = 0; i < this.carriedItems.length; i += 1) {
+      const item = this.carriedItems[i];
+      if (!item || item.kind !== 'coffee_cup' || item.quality === 'burnt') continue;
+      const score = this.getCarriedItemScore(item);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIndex = i;
+      }
+    }
+    return bestIndex;
+  }
+
+  public upgradeServingTray(): boolean {
+    if (this.trayLevel >= SERVING_TRAY_MAX_LEVEL) {
+      soundManager.playError();
+      this.pushToast(`Serving Tray is already maxed at Lv. ${SERVING_TRAY_MAX_LEVEL}!`, 'info');
+      return false;
+    }
+    const cost = SERVING_TRAY_UPGRADE_COSTS[this.trayLevel] ?? 0;
+    if (this.cash < cost) {
+      soundManager.playError();
+      this.pushToast(
+        `Need $${cost.toLocaleString()} to upgrade Serving Tray to Lv. ${this.trayLevel + 1}.`,
+        'warn',
+      );
+      return false;
+    }
+    this.cash -= cost;
+    this.trayLevel += 1;
+    soundManager.playCash();
+    this.pushToast(
+      `Serving Tray Lv. ${this.trayLevel}! Carry up to ${this.getMaxCarryCapacity()} items.`,
+      'success',
+    );
+    this.save();
+    this.notify();
+    return true;
   }
 
   private getQuestMetrics(): QuestProgressMetrics {
@@ -934,28 +1342,10 @@ export class CafeStore {
   public manualBrewOrServe(): boolean {
     const ready = this.orders.find((o) => o.status === 'ready');
     if (ready) {
-      if (this.heldItem === 'none') {
-        this.heldItem = 'coffee_cup';
-        this.heldDrinkName = ready.drinkName;
-        this.heldQuality = 'good';
-        this.heldPerfect = true;
-        this.emitFeedback({
-          text: 'PERFECT!',
-          tone: 'perfect',
-          target: { kind: 'espresso' },
-        });
-        this.pushToast(
-          `Picked up ${ready.drinkName}! ★ Perfect — deliver to Seat #${ready.seatNumber} or add to Assembly.`,
-          'success',
-        );
-        this.notify();
-        return true;
-      }
-      if (this.heldItem === 'coffee_cup') {
-        const wasPerfect = this.heldPerfect;
-        this.heldItem = 'none';
-        this.heldPerfect = false;
-        this.heldDrinkName = '';
+      const coffeeIndex = this.findBestCoffeeCupIndex();
+      if (coffeeIndex >= 0) {
+        const servedCoffee = this.removeCarriedItemAt(coffeeIndex);
+        const wasPerfect = servedCoffee?.quality === 'perfect';
         const bonus = this.deliverOrder(ready, wasPerfect);
         this.pushToast(
           wasPerfect
@@ -963,11 +1353,29 @@ export class CafeStore {
             : `Served ${ready.drinkName}!`,
           'success',
         );
+        this.save();
         this.notify();
         return true;
       }
-      this.pushToast(`Hands busy (${this.getHeldLabel()}). Place at Assembly or Trash first.`, 'warn');
-      return false;
+      if (!this.canPickUpCarriedItem()) return false;
+      this.appendCarriedItem({
+        kind: 'coffee_cup',
+        quality: 'perfect',
+        heldQuality: 'good',
+        drinkName: ready.drinkName,
+      });
+      this.emitFeedback({
+        text: 'PERFECT!',
+        tone: 'perfect',
+        target: { kind: 'espresso' },
+      });
+      this.pushToast(
+        `Picked up ${ready.drinkName}! ★ Perfect — deliver to Seat #${ready.seatNumber} or add to Assembly.`,
+        'success',
+      );
+      this.save();
+      this.notify();
+      return true;
     }
 
     const brewing = this.orders.find((o) => o.status === 'brewing');
@@ -982,11 +1390,13 @@ export class CafeStore {
           tone: 'perfect',
           target: { kind: 'espresso' },
         });
-        if (this.heldItem === 'none') {
-          this.heldItem = 'coffee_cup';
-          this.heldDrinkName = brewing.drinkName;
-          this.heldQuality = 'good';
-          this.heldPerfect = true;
+        if (this.carriedItems.length < this.getMaxCarryCapacity()) {
+          this.appendCarriedItem({
+            kind: 'coffee_cup',
+            quality: 'perfect',
+            heldQuality: 'good',
+            drinkName: brewing.drinkName,
+          });
           this.emitFeedback({
             text: 'PERFECT!',
             tone: 'perfect',
@@ -997,11 +1407,12 @@ export class CafeStore {
             'success',
           );
         } else {
-          this.pushToast(`${brewing.drinkName} is ready on the bar!`, 'success');
+          this.canPickUpCarriedItem();
         }
       } else {
         this.pushToast(`Pouring ${brewing.drinkName}...`, 'info');
       }
+      this.save();
       this.notify();
       return true;
     }
@@ -1009,14 +1420,18 @@ export class CafeStore {
     const queued = this.orders.find((o) => o.status === 'queued' && o.needsCoffee);
     if (!queued) {
       // Allow pouring a standalone coffee cup for combo trays or quick service
-      if (this.heldItem === 'none' && this.consumeOneDrinkStock()) {
-        this.heldItem = 'coffee_cup';
-        this.heldDrinkName = 'House Brew';
-        this.heldQuality = 'good';
-        this.heldPerfect = true;
+      if (!this.canPickUpCarriedItem()) return false;
+      if (this.consumeOneDrinkStock()) {
+        this.appendCarriedItem({
+          kind: 'coffee_cup',
+          quality: 'perfect',
+          heldQuality: 'good',
+          drinkName: 'House Brew',
+        });
         this.brewingFlashTimer = 1.0;
         soundManager.playCookStart();
         this.pushToast('Poured fresh coffee cup! ★ Perfect — bring to Assembly or a coffee guest.', 'success');
+        this.save();
         this.notify();
         return true;
       }
@@ -1030,43 +1445,18 @@ export class CafeStore {
     }
     queued.status = 'brewing';
     queued.brewProgress = 0.45;
-    this.heldPerfect = false;
     this.brewingFlashTimer = 1.2;
     soundManager.playCookStart();
     this.pushToast(`Brewing ${queued.drinkName} for Seat #${queued.seatNumber}...`, 'success');
+    this.save();
     this.notify();
     return true;
   }
 
   public getHeldLabel(): string {
-    switch (this.heldItem) {
-      case 'raw_patty':
-        return 'Raw Patty';
-      case 'bun':
-        return 'Brioche Bun';
-      case 'wrapper':
-        return 'Burger Wrapper';
-      case 'cooked_patty':
-        return `Patty (${this.heldQuality})`;
-      case 'fries_basket':
-        return 'Fries Basket';
-      case 'burger_tray':
-        return this.heldTray
-          ? [
-              this.heldTray.hasBurger ? `Burger (${this.heldTray.quality})` : '',
-              this.heldTray.hasFries ? 'Fries' : '',
-              this.heldTray.hasCoffee ? 'Coffee' : '',
-            ]
-              .filter(Boolean)
-              .join(' + ')
-          : 'Order Tray';
-      case 'coffee_cup':
-        return this.heldDrinkName || 'Coffee Cup';
-      case 'burnt_item':
-        return 'Burnt Item (Trash!)';
-      default:
-        return 'Empty Hands';
-    }
+    const top = this.carriedItems[this.carriedItems.length - 1];
+    if (!top) return 'Empty Hands';
+    return this.getCarriedItemDisplayLabel(top);
   }
 
   public manualCleanSeat(seatId: number): boolean {
@@ -1096,11 +1486,7 @@ export class CafeStore {
   }
 
   public interactPrepRack(): boolean {
-    if (this.heldItem !== 'none') {
-      soundManager.playError();
-      this.pushToast(`Hands full (${this.getHeldLabel()}). Drop off or use Trash Bin.`, 'warn');
-      return false;
-    }
+    if (!this.canPickUpCarriedItem()) return false;
 
     const cycle: Array<'raw_patty' | 'bun' | 'wrapper'> = ['raw_patty', 'bun', 'wrapper'];
     const pick = cycle[this.prepRackCursor % cycle.length] ?? 'raw_patty';
@@ -1113,9 +1499,7 @@ export class CafeStore {
         return false;
       }
       this.inventory.rawPatties -= 1;
-      this.heldItem = 'raw_patty';
-      this.heldQuality = 'raw';
-      this.heldPerfect = false;
+      this.appendCarriedItem({ kind: 'raw_patty', quality: 'normal', heldQuality: 'raw' });
       soundManager.playClick();
       this.pushToast('Picked up Raw Patty. Place on Grill 1 or 2.', 'info');
     } else if (pick === 'bun') {
@@ -1125,38 +1509,36 @@ export class CafeStore {
         return false;
       }
       this.inventory.buns -= 1;
-      this.heldItem = 'bun';
-      this.heldPerfect = false;
+      this.appendCarriedItem({ kind: 'bun', quality: 'normal', heldQuality: 'raw' });
       soundManager.playClick();
       this.pushToast('Picked up Brioche Bun. Place at Assembly Counter.', 'info');
     } else {
-      this.heldItem = 'wrapper';
-      this.heldPerfect = false;
+      this.appendCarriedItem({ kind: 'wrapper', quality: 'normal', heldQuality: 'raw' });
       soundManager.playClick();
       this.pushToast('Picked up Burger Wrapper. Place at Assembly Counter.', 'info');
     }
 
+    this.save();
     this.notify();
     return true;
   }
 
   public interactTrashBin(): boolean {
-    if (this.heldItem === 'none') {
+    if (this.carriedItems.length === 0) {
       this.pushToast('Hands are empty — nothing to discard.', 'info');
       return false;
     }
-    const label = this.getHeldLabel();
-    const wasBurnt = this.heldItem === 'burnt_item';
-    this.heldItem = 'none';
-    this.heldQuality = 'raw';
-    this.heldPerfect = false;
-    this.heldTray = null;
-    this.heldDrinkName = '';
+    const burntIndex = this.carriedItems.findIndex((item) => item.quality === 'burnt');
+    const removeIndex = burntIndex >= 0 ? burntIndex : this.carriedItems.length - 1;
+    const removed = this.removeCarriedItemAt(removeIndex);
+    const wasBurnt = removed?.quality === 'burnt';
+    const label = removed ? this.getCarriedItemDisplayLabel(removed) : 'Item';
     soundManager.playClick();
     this.pushToast(
       wasBurnt ? 'Disposed burnt item in Kitchen Trash Bin.' : `Discarded ${label}.`,
       wasBurnt ? 'success' : 'info',
     );
+    this.save();
     this.notify();
     return true;
   }
@@ -1168,11 +1550,12 @@ export class CafeStore {
     // ---- Two-sided Grill ----
     if (slot.station === 'grill') {
       if (slot.state === 'idle') {
-        if (this.heldItem === 'raw_patty') {
-          this.heldItem = 'none';
-          this.heldQuality = 'raw';
-          this.heldPerfect = false;
-        } else if (this.heldItem === 'none') {
+        const rawPattyIndex = this.carriedItems.findIndex(
+          (item) => item.kind === 'raw_patty' && item.quality !== 'burnt',
+        );
+        if (rawPattyIndex >= 0) {
+          this.removeCarriedItemAt(rawPattyIndex);
+        } else if (this.carriedItems.length === 0) {
           if (this.inventory.rawPatties < 1) {
             soundManager.playError();
             this.pushToast('Out of Burger Patties! Restock via the Office PC.', 'warn');
@@ -1195,17 +1578,12 @@ export class CafeStore {
       }
 
       if (slot.state === 'burnt' || slot.quality === 'burnt') {
-        if (this.heldItem !== 'none') {
-          soundManager.playError();
-          this.pushToast('Empty hands first (or use Trash Bin) to remove burnt patty.', 'warn');
-          return false;
-        }
-        this.heldItem = 'burnt_item';
-        this.heldQuality = 'burnt';
-        this.heldPerfect = false;
+        if (!this.canPickUpCarriedItem()) return false;
+        this.appendCarriedItem({ kind: 'cooked_patty', quality: 'burnt', heldQuality: 'burnt' });
         resetCookingSlot(slot);
         soundManager.playError();
         this.pushToast(`Picked up burnt patty from ${slot.label} — toss in Trash Bin!`, 'warn');
+        this.save();
         this.notify();
         return true;
       }
@@ -1229,11 +1607,7 @@ export class CafeStore {
       }
 
       // Retrieve cooked patty from Side B
-      if (this.heldItem !== 'none') {
-        soundManager.playError();
-        this.pushToast(`Hands full (${this.getHeldLabel()}). Drop at Assembly first.`, 'warn');
-        return false;
-      }
+      if (!this.canPickUpCarriedItem()) return false;
       if (slot.sideBCook < 25) {
         this.pushToast(`${slot.label} Side B still raw (${Math.round(slot.sideBCook)}%).`, 'info');
         return false;
@@ -1241,9 +1615,11 @@ export class CafeStore {
 
       const finalQuality = computeGrillQuality(slot.sideACook, slot.sideBCook, true);
       const isPerfect = finalQuality === 'good' && slot.itemQuality === 'perfect';
-      this.heldItem = finalQuality === 'burnt' ? 'burnt_item' : 'cooked_patty';
-      this.heldQuality = finalQuality;
-      this.heldPerfect = isPerfect;
+      this.appendCarriedItem({
+        kind: 'cooked_patty',
+        quality: finalQuality === 'burnt' ? 'burnt' : isPerfect ? 'perfect' : 'normal',
+        heldQuality: finalQuality,
+      });
       if (finalQuality === 'good') {
         soundManager.playClick();
         this.awardXp(14);
@@ -1300,15 +1676,13 @@ export class CafeStore {
     }
 
     if (slot.state === 'ready') {
-      if (this.heldItem !== 'none') {
-        soundManager.playError();
-        this.pushToast(`Hands full (${this.getHeldLabel()}). Place at Assembly first.`, 'warn');
-        return false;
-      }
+      if (!this.canPickUpCarriedItem()) return false;
       const isPerfect = slot.itemQuality === 'perfect';
-      this.heldItem = 'fries_basket';
-      this.heldQuality = 'good';
-      this.heldPerfect = isPerfect;
+      this.appendCarriedItem({
+        kind: 'fries_basket',
+        quality: isPerfect ? 'perfect' : 'normal',
+        heldQuality: 'good',
+      });
       this.kitchenHolding.cookedFries += 1;
       soundManager.playClick();
       this.awardXp(10);
@@ -1332,105 +1706,101 @@ export class CafeStore {
     }
 
     // burnt fries
-    if (this.heldItem !== 'none') {
-      soundManager.playError();
-      this.pushToast('Empty hands first to remove burnt fries.', 'warn');
-      return false;
-    }
-    this.heldItem = 'burnt_item';
-    this.heldQuality = 'burnt';
-    this.heldPerfect = false;
+    if (!this.canPickUpCarriedItem()) return false;
+    this.appendCarriedItem({ kind: 'fries_basket', quality: 'burnt', heldQuality: 'burnt' });
     resetCookingSlot(slot);
     soundManager.playError();
     this.pushToast(`Picked up burnt fries from ${slot.label} — toss in Trash Bin!`, 'warn');
+    this.save();
     this.notify();
     return true;
   }
 
   public interactAssemblyCounter(): boolean {
     const b = this.assemblyBoard;
+    type PlaceableKind = 'wrapper' | 'bun' | 'cooked_patty' | 'fries_basket' | 'coffee_cup';
+    const isPlaceable = (kind: CarriedItem['kind']): kind is PlaceableKind =>
+      kind === 'wrapper' ||
+      kind === 'bun' ||
+      kind === 'cooked_patty' ||
+      kind === 'fries_basket' ||
+      kind === 'coffee_cup';
+    const slotFree = (kind: PlaceableKind): boolean => {
+      if (kind === 'wrapper') return !b.hasWrapper;
+      if (kind === 'bun') return !b.hasBun;
+      if (kind === 'cooked_patty') return !b.hasPatty;
+      if (kind === 'fries_basket') return !b.hasFries;
+      return !b.hasCoffee;
+    };
 
-    // 1. Place held ingredients onto the Assembly Board
-    if (this.heldItem === 'wrapper') {
-      if (b.hasWrapper) {
+    // 1. Place a matching carried ingredient onto the Assembly Board (topmost first)
+    let occupiedKind: PlaceableKind | null = null;
+    for (let i = this.carriedItems.length - 1; i >= 0; i -= 1) {
+      const item = this.carriedItems[i];
+      if (!item || item.quality === 'burnt' || !isPlaceable(item.kind)) continue;
+      if (!slotFree(item.kind)) {
+        if (occupiedKind === null) occupiedKind = item.kind;
+        continue;
+      }
+      if (item.kind === 'wrapper') {
+        b.hasWrapper = true;
+        this.removeCarriedItemAt(i);
+        this.pushToast('Placed Burger Wrapper on Assembly board.', 'info');
+      } else if (item.kind === 'bun') {
+        b.hasBun = true;
+        this.removeCarriedItemAt(i);
+        this.pushToast('Placed Brioche Bun on Assembly board.', 'info');
+      } else if (item.kind === 'cooked_patty') {
+        const pattyPerfect = item.quality === 'perfect' && item.heldQuality === 'good';
+        b.hasPatty = true;
+        b.pattyQuality = item.heldQuality;
+        b.pattyPerfect = pattyPerfect;
+        this.removeCarriedItemAt(i);
+        this.kitchenHolding.cookedPatties += 1;
+        this.pushToast(
+          pattyPerfect
+            ? 'Added ★ perfect patty to Assembly board!'
+            : `Added patty (${b.pattyQuality}) to Assembly board!`,
+          'success',
+        );
+      } else if (item.kind === 'fries_basket') {
+        b.hasFries = true;
+        b.friesPerfect = item.quality === 'perfect';
+        this.removeCarriedItemAt(i);
+        this.pushToast(
+          b.friesPerfect ? 'Added ★ perfect crispy fries to Assembly tray!' : 'Added crispy fries to Assembly tray!',
+          'success',
+        );
+      } else {
+        b.hasCoffee = true;
+        b.coffeePerfect = item.quality === 'perfect';
+        this.removeCarriedItemAt(i);
+        this.pushToast(
+          b.coffeePerfect ? 'Added ★ perfect coffee cup to Assembly tray!' : 'Added coffee cup to Assembly tray!',
+          'success',
+        );
+      }
+      this.save();
+      this.notify();
+      return true;
+    }
+
+    if (occupiedKind !== null) {
+      if (occupiedKind === 'wrapper') {
         this.pushToast('Wrapper is already laid out on the board.', 'info');
-        return false;
-      }
-      b.hasWrapper = true;
-      this.heldItem = 'none';
-      this.heldPerfect = false;
-      this.pushToast('Placed Burger Wrapper on Assembly board.', 'info');
-      this.notify();
-      return true;
-    }
-    if (this.heldItem === 'bun') {
-      if (b.hasBun) {
+      } else if (occupiedKind === 'bun') {
         this.pushToast('Bun is already placed on the board.', 'info');
-        return false;
-      }
-      b.hasBun = true;
-      this.heldItem = 'none';
-      this.heldPerfect = false;
-      this.pushToast('Placed Brioche Bun on Assembly board.', 'info');
-      this.notify();
-      return true;
-    }
-    if (this.heldItem === 'cooked_patty') {
-      if (b.hasPatty) {
+      } else if (occupiedKind === 'cooked_patty') {
         this.pushToast('A cooked patty is already on the board.', 'info');
-        return false;
-      }
-      const pattyPerfect = this.heldPerfect && this.heldQuality === 'good';
-      b.hasPatty = true;
-      b.pattyQuality = this.heldQuality;
-      b.pattyPerfect = pattyPerfect;
-      this.heldItem = 'none';
-      this.heldQuality = 'raw';
-      this.heldPerfect = false;
-      this.kitchenHolding.cookedPatties += 1;
-      this.pushToast(
-        pattyPerfect
-          ? 'Added ★ perfect patty to Assembly board!'
-          : `Added patty (${b.pattyQuality}) to Assembly board!`,
-        'success',
-      );
-      this.notify();
-      return true;
-    }
-    if (this.heldItem === 'fries_basket') {
-      if (b.hasFries) {
+      } else if (occupiedKind === 'fries_basket') {
         this.pushToast('Fries are already on the tray.', 'info');
-        return false;
-      }
-      b.hasFries = true;
-      b.friesPerfect = this.heldPerfect;
-      this.heldItem = 'none';
-      this.heldPerfect = false;
-      this.pushToast(
-        b.friesPerfect ? 'Added ★ perfect crispy fries to Assembly tray!' : 'Added crispy fries to Assembly tray!',
-        'success',
-      );
-      this.notify();
-      return true;
-    }
-    if (this.heldItem === 'coffee_cup') {
-      if (b.hasCoffee) {
+      } else {
         this.pushToast('Coffee cup is already on the tray.', 'info');
-        return false;
       }
-      b.hasCoffee = true;
-      b.coffeePerfect = this.heldPerfect;
-      this.heldItem = 'none';
-      this.heldPerfect = false;
-      this.heldDrinkName = '';
-      this.pushToast(
-        b.coffeePerfect ? 'Added ★ perfect coffee cup to Assembly tray!' : 'Added coffee cup to Assembly tray!',
-        'success',
-      );
-      this.notify();
-      return true;
+      return false;
     }
-    if (this.heldItem !== 'none') {
+
+    if (this.carriedItems.length > 0) {
       this.pushToast(`Can't assemble with ${this.getHeldLabel()}.`, 'warn');
       return false;
     }
@@ -1438,21 +1808,25 @@ export class CafeStore {
     // 2. Empty hands at Assembly: pick up finished tray OR auto-lay wrapper/bun
     const hasBurger = b.hasWrapper && b.hasBun && b.hasPatty;
     if (hasBurger || b.hasFries || b.hasCoffee) {
+      if (!this.canPickUpCarriedItem()) return false;
       const perfectParts: boolean[] = [];
       if (hasBurger) perfectParts.push(b.pattyPerfect && b.pattyQuality === 'good');
       if (b.hasFries) perfectParts.push(b.friesPerfect);
       if (b.hasCoffee) perfectParts.push(b.coffeePerfect);
       const trayPerfect = perfectParts.length > 0 && perfectParts.every(Boolean);
-      this.heldItem = 'burger_tray';
-      this.heldQuality = hasBurger ? b.pattyQuality : 'good';
-      this.heldPerfect = trayPerfect;
-      this.heldTray = {
-        hasBurger,
-        hasFries: b.hasFries,
-        hasCoffee: b.hasCoffee,
-        quality: hasBurger ? b.pattyQuality : 'good',
-        perfect: trayPerfect,
-      };
+      const trayQuality: GrillQuality = hasBurger ? b.pattyQuality : 'good';
+      this.appendCarriedItem({
+        kind: 'burger_tray',
+        quality: trayPerfect ? 'perfect' : 'normal',
+        heldQuality: trayQuality,
+        tray: {
+          hasBurger,
+          hasFries: b.hasFries,
+          hasCoffee: b.hasCoffee,
+          quality: trayQuality,
+          perfect: trayPerfect,
+        },
+      });
       if (b.hasPatty && this.kitchenHolding.cookedPatties > 0) this.kitchenHolding.cookedPatties -= 1;
       if (b.hasFries && this.kitchenHolding.cookedFries > 0) this.kitchenHolding.cookedFries -= 1;
       this.kitchenHolding.assembledTrays += 1;
@@ -1463,6 +1837,7 @@ export class CafeStore {
           : `Picked up tray: ${this.getHeldLabel()}! Deliver to a seated guest.`,
         'success',
       );
+      this.save();
       this.notify();
       return true;
     }
@@ -1499,7 +1874,7 @@ export class CafeStore {
       return false;
     }
 
-    if (this.heldItem === 'none') {
+    if (this.carriedItems.length === 0) {
       if (order.status === 'needs_order') {
         order.status = 'queued';
         customer.state = 'waiting';
@@ -1512,59 +1887,50 @@ export class CafeStore {
       return false;
     }
 
-    // Serving a burnt item upsets the guest immediately!
-    if (this.heldItem === 'burnt_item') {
-      this.heldItem = 'none';
-      this.heldQuality = 'raw';
-      this.heldPerfect = false;
-      this.heldTray = null;
-      this.dayStats.unhappyGuests += 1;
-      this.ratingPenalty = clamp(this.ratingPenalty + 6, 0, 40);
-      this.removeCustomerOrders(customer.id);
-      customer.state = 'leaving';
-      const seat = this.seats.find((s) => s.seatId === seatId);
-      if (seat) {
-        seat.occupiedBy = null;
-        seat.isDirty = true;
+    const selection = this.findServingSelection(order);
+
+    if (!selection) {
+      const nonBurntCount = this.carriedItems.filter((item) => item.quality !== 'burnt').length;
+      // Legacy behavior: a single/only burnt item served to a guest makes them walk out.
+      if (nonBurntCount === 0) {
+        const burntIndex = this.carriedItems.findIndex((item) => item.quality === 'burnt');
+        if (burntIndex >= 0) {
+          this.removeCarriedItemAt(burntIndex);
+          this.dayStats.unhappyGuests += 1;
+          this.ratingPenalty = clamp(this.ratingPenalty + 6, 0, 40);
+          this.removeCustomerOrders(customer.id);
+          customer.state = 'leaving';
+          const seat = this.seats.find((s) => s.seatId === seatId);
+          if (seat) {
+            seat.occupiedBy = null;
+            seat.isDirty = true;
+          }
+          soundManager.playError();
+          this.emitFeedback({
+            text: 'BURNT!',
+            tone: 'warn',
+            target: { kind: 'seat', seatId },
+          });
+          this.pushToast(`Served burnt food to Seat #${seatId + 1}! Guest walked out (-6 Pop).`, 'warn');
+          this.save();
+          this.notify();
+          return true;
+        }
       }
-      soundManager.playError();
-      this.emitFeedback({
-        text: 'BURNT!',
-        tone: 'warn',
-        target: { kind: 'seat', seatId },
-      });
-      this.pushToast(`Served burnt food to Seat #${seatId + 1}! Guest walked out (-6 Pop).`, 'warn');
-      this.notify();
-      return true;
-    }
-
-    const tray: HeldTrayContents =
-      this.heldItem === 'burger_tray' && this.heldTray
-        ? this.heldTray
-        : {
-            hasBurger: this.heldItem === 'cooked_patty',
-            hasFries: this.heldItem === 'fries_basket',
-            hasCoffee: this.heldItem === 'coffee_cup',
-            quality: this.heldQuality,
-            perfect: this.heldPerfect,
-          };
-
-    const matchesBurger = !order.needsBurger || tray.hasBurger;
-    const matchesFries = !order.needsFries || tray.hasFries;
-    const matchesCoffee = !order.needsCoffee || tray.hasCoffee;
-    const isFullMatch = matchesBurger && matchesFries && matchesCoffee;
-
-    if (!isFullMatch) {
+      const nonBurnt = this.carriedItems.filter((item) => item.quality !== 'burnt');
+      const combined = nonBurnt.length > 0 ? this.combineCarriedTrays(nonBurnt) : null;
       const missing = [
-        !matchesBurger ? 'Burger' : '',
-        !matchesFries ? 'Fries' : '',
-        !matchesCoffee ? 'Coffee' : '',
+        order.needsBurger && !combined?.hasBurger ? 'Burger' : '',
+        order.needsFries && !combined?.hasFries ? 'Fries' : '',
+        order.needsCoffee && !combined?.hasCoffee ? 'Coffee' : '',
       ]
         .filter(Boolean)
         .join(' + ');
       this.pushToast(`Seat #${seatId + 1} also needs: ${missing}`, 'warn');
       return false;
     }
+
+    const tray: HeldTrayContents = selection.tray;
 
     // Complete delivery with quality & speed tip calculation
     const quality: GrillQuality = order.needsBurger ? tray.quality : 'good';
@@ -1648,12 +2014,8 @@ export class CafeStore {
     customer.state = 'drinking';
     customer.stateTimer = 8.0 + Math.random() * 4.0;
 
-    // Clear player's hands
-    this.heldItem = 'none';
-    this.heldQuality = 'raw';
-    this.heldPerfect = false;
-    this.heldTray = null;
-    this.heldDrinkName = '';
+    // Remove only the carried item(s) used for this order
+    this.removeCarriedItemsAt(selection.indices);
 
     this.pushToast(
       `Seat #${seatId + 1} served (${quality})! +$${baseEarned}${tip > 0 ? ` + $${tip} tip` : ''}${
@@ -2245,6 +2607,10 @@ export class CafeStore {
       heldQuality: this.heldQuality,
       heldPerfect: this.heldPerfect,
       heldTray: this.heldTray ? { ...this.heldTray } : null,
+      trayLevel: this.trayLevel,
+      maxCarryCapacity: this.getMaxCarryCapacity(),
+      carriedItems: this.copyCarriedItemsForSnapshot(),
+      trayUpgrade: this.getTrayUpgradeInfo(),
       assemblyBoard: { ...this.assemblyBoard },
       activeTickets: this.orders.map((o) => ({ ...o })),
       cookingSlots: this.cookingSlots.map((s) => ({ ...s })),
@@ -2275,6 +2641,10 @@ export class CafeStore {
       totalRevenue: Math.round(this.totalRevenue),
       totalServed: this.totalServed,
       cleanliness: Math.round(this.cleanliness),
+      trayLevel: this.trayLevel,
+      maxCarryCapacity: this.getMaxCarryCapacity(),
+      carriedItems: this.copyCarriedItemsForSnapshot(),
+      trayUpgrade: this.getTrayUpgradeInfo(),
     };
   }
 
@@ -2298,6 +2668,13 @@ export class CafeStore {
       cleanliness: Math.round(this.cleanliness),
       inventory: { ...this.inventory },
       kitchenHolding: { ...this.kitchenHolding },
+      heldItem: this.heldItem,
+      heldQuality: this.heldQuality,
+      heldPerfect: this.heldPerfect,
+      heldTray: this.heldTray ? { ...this.heldTray } : null,
+      heldDrinkName: this.heldDrinkName,
+      trayLevel: this.trayLevel,
+      carriedItems: this.copyCarriedItemsForSnapshot(),
       hiredCafeStaff,
       unlockedDesks: this.unlockedDesks,
       officeWorkers: this.officeWorkers.map((w) => ({
@@ -2369,6 +2746,82 @@ export class CafeStore {
         assembledTrays: Math.max(0, Math.floor(Number(data.kitchenHolding.assembledTrays) || 0)),
       };
     }
+    const savedTrayLevel = Number.isFinite(data.trayLevel)
+      ? Math.floor(Number(data.trayLevel))
+      : 0;
+    this.trayLevel = clamp(savedTrayLevel, 0, SERVING_TRAY_MAX_LEVEL);
+    this.carriedItems = [];
+    this.nextCarriedItemId = 1;
+    if (Array.isArray(data.carriedItems)) {
+      const usedIds = new Set<number>();
+      for (const raw of data.carriedItems) {
+        if (!raw || typeof raw !== 'object') continue;
+        if (!isCarriedItemKind(raw.kind)) continue;
+        if (this.carriedItems.length >= this.getMaxCarryCapacity()) break;
+        const quality = sanitizeCarriedQuality(raw.quality);
+        const tray = sanitizeTrayContents(raw.tray);
+        const requestedId = Number.isFinite(raw.id) ? Math.max(1, Math.floor(raw.id)) : this.nextCarriedItemId;
+        let id = requestedId;
+        if (usedIds.has(id)) {
+          id = this.nextCarriedItemId;
+          while (usedIds.has(id)) id += 1;
+        }
+        usedIds.add(id);
+        const heldQuality: GrillQuality = isGrillQuality(raw.heldQuality)
+          ? raw.heldQuality
+          : quality === 'burnt'
+            ? 'burnt'
+            : tray
+              ? tray.quality
+              : raw.kind === 'raw_patty' || raw.kind === 'bun' || raw.kind === 'wrapper'
+                ? 'raw'
+                : 'good';
+        const label =
+          quality === 'burnt'
+            ? 'Burnt'
+            : typeof raw.label === 'string' && raw.label.trim().length > 0
+              ? raw.label.trim().slice(0, 24)
+              : this.buildCarriedShortLabel(raw.kind, tray);
+        const item: CarriedItem = {
+          id,
+          kind: raw.kind,
+          label,
+          quality,
+          heldQuality,
+          ...(typeof raw.drinkName === 'string' && raw.drinkName ? { drinkName: raw.drinkName } : {}),
+          ...(tray ? { tray } : {}),
+        };
+        this.carriedItems.push(item);
+        this.nextCarriedItemId = Math.max(this.nextCarriedItemId, id + 1);
+      }
+    } else if (isCarriedItemKind(data.heldItem) && data.heldItem !== 'burnt_item') {
+      // Migrate legacy single-item carried state into the stack.
+      const quality: CarriedItemQuality =
+        data.heldQuality === 'burnt' ? 'burnt' : data.heldPerfect ? 'perfect' : 'normal';
+      const tray = sanitizeTrayContents(data.heldTray);
+      const migrated = this.createCarriedItem({
+        kind: data.heldItem,
+        quality,
+        ...(isGrillQuality(data.heldQuality) ? { heldQuality: data.heldQuality } : {}),
+        ...(typeof data.heldDrinkName === 'string' && data.heldDrinkName
+          ? { drinkName: data.heldDrinkName }
+          : {}),
+        ...(tray ? { tray } : {}),
+      });
+      this.carriedItems.push(migrated);
+    } else if (data.heldItem === 'burnt_item') {
+      const migrated = this.createCarriedItem({
+        kind: 'cooked_patty',
+        quality: 'burnt',
+        heldQuality: 'burnt',
+      });
+      this.carriedItems.push(migrated);
+    }
+    const maxCapacity = this.getMaxCarryCapacity();
+    if (this.carriedItems.length > maxCapacity) {
+      this.carriedItems.length = maxCapacity;
+    }
+    this.syncLegacyHeldFields();
     if (data.hiredCafeStaff) {
       for (const member of this.cafeStaff) {
         const entry = data.hiredCafeStaff[member.id];

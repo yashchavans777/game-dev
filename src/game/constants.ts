@@ -146,6 +146,40 @@ export const SERVING_TRAY_CAPACITIES = [1, 2, 3, 4] as const;
 export const SERVING_TRAY_UPGRADE_COSTS = [120, 280, 550] as const;
 export const SERVING_TRAY_MAX_LEVEL = SERVING_TRAY_CAPACITIES.length - 1;
 
+export const DELIVERY_CONFIG = {
+  /** Exterior sidewalk apron clear of the entrance, customer lane, and planters. */
+  spot: { x: 4.45, z: 12.0 },
+  maxBoxes: 10,
+  pickupRadius: 2.25,
+  restockRadius: 2.4,
+  gridColumns: 2,
+  gridRows: 2,
+  maxStack: 3,
+  boxWidth: 0.58,
+  boxHeight: 0.44,
+  boxDepth: 0.46,
+  gridSpacingX: 0.66,
+  gridSpacingZ: 0.54,
+  gridOffsetX: 0,
+  gridOffsetZ: -0.12,
+  stackGapY: 0.012,
+  deliveryDecalWidth: 2.5,
+  deliveryDecalDepth: 2.3,
+  restockDecalWidth: 1.95,
+  restockDecalHeight: 1.55,
+} as const;
+
+export const INVENTORY_SHORT_LABELS: Record<InventoryKey, string> = {
+  cups: 'Cups',
+  coffeePowder: 'Beans',
+  milk: 'Milk',
+  sugar: 'Sugar',
+  rawFries: 'Fries',
+  rawPatties: 'Patties',
+  buns: 'Buns',
+  coffeeMachines: 'Espresso',
+};
+
 export const INVENTORY_CATALOG: Record<
   InventoryKey,
   {

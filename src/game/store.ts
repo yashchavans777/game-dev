@@ -1,7 +1,9 @@
 import { soundManager } from './audio.ts';
 import {
   CAFE_STAFF_CATALOG,
+  DELIVERY_CONFIG,
   INVENTORY_CATALOG,
+  INVENTORY_SHORT_LABELS,
   MENU_DRINKS,
   OFFICE_DESK_SPOTS,
   OFFICE_WORKER_CATALOG,
@@ -35,6 +37,7 @@ import type {
   CustomerEntity,
   CustomerOrder,
   DaySummary,
+  DeliveryBox,
   EspressoDisplayState,
   FeedbackEvent,
   GamePhase,
@@ -70,6 +73,34 @@ const GRILL_BURN_TEMP = 122;
 const PERFECT_READY_FRACTION = 0.6;
 const PERFECT_TIP_BONUS_RATE = 0.25;
 const PERFECT_BONUS_XP = 5;
+
+const INVENTORY_KEY_LIST: readonly InventoryKey[] = [
+  'cups',
+  'coffeePowder',
+  'milk',
+  'sugar',
+  'rawFries',
+  'rawPatties',
+  'buns',
+  'coffeeMachines',
+];
+
+function isInventoryKey(value: unknown): value is InventoryKey {
+  return typeof value === 'string' && (INVENTORY_KEY_LIST as readonly string[]).includes(value);
+}
+
+function createEmptyInboundCounts(): Record<InventoryKey, number> {
+  return {
+    cups: 0,
+    coffeePowder: 0,
+    milk: 0,
+    sugar: 0,
+    rawFries: 0,
+    rawPatties: 0,
+    buns: 0,
+    coffeeMachines: 0,
+  };
+}
 
 type StoreListener = () => void;
 
@@ -388,6 +419,9 @@ export class CafeStore {
   public heldDrinkName = '';
   public trayLevel = 0;
   public carriedItems: CarriedItem[] = [];
+  public deliveryBoxes: DeliveryBox[] = [];
+  public heldBox: DeliveryBox | null = null;
+  private nextDeliveryBoxId = 1;
   public assemblyBoard: AssemblyBoardState = emptyAssemblyBoard();
   public espressoDisplay: EspressoDisplayState = { phase: 'idle', progress: 0 };
   public daySummary: DaySummary | null = null;
@@ -497,6 +531,9 @@ export class CafeStore {
     this.trayLevel = 0;
     this.carriedItems = [];
     this.nextCarriedItemId = 1;
+    this.deliveryBoxes = [];
+    this.heldBox = null;
+    this.nextDeliveryBoxId = 1;
     this.heldItem = 'none';
     this.heldQuality = 'raw';
     this.heldPerfect = false;
@@ -772,6 +809,11 @@ export class CafeStore {
   }
 
   private canPickUpCarriedItem(): boolean {
+    if (this.heldBox) {
+      soundManager.playError();
+      this.pushToast('Carrying a delivery box — restock it or set it down first.', 'warn');
+      return false;
+    }
     if (this.carriedItems.length < this.getMaxCarryCapacity()) return true;
     soundManager.playError();
     this.pushToast(
@@ -1153,11 +1195,42 @@ export class CafeStore {
     this.notify();
   }
 
+  private allocateDeliveryBoxSlot(): number {
+    const slotCount = DELIVERY_CONFIG.gridColumns * DELIVERY_CONFIG.gridRows;
+    const occupancy = new Array<number>(slotCount).fill(0);
+    for (const box of this.deliveryBoxes) {
+      if (box.slotIndex >= 0 && box.slotIndex < slotCount) {
+        occupancy[box.slotIndex] += 1;
+      }
+    }
+    for (let i = 0; i < slotCount; i += 1) {
+      if ((occupancy[i] ?? 0) < DELIVERY_CONFIG.maxStack) return i;
+    }
+    return this.deliveryBoxes.length % Math.max(1, slotCount);
+  }
+
+  public getInboundInventoryCounts(): Record<InventoryKey, number> {
+    const counts = createEmptyInboundCounts();
+    for (const box of this.deliveryBoxes) {
+      counts[box.inventoryKey] += box.quantity;
+    }
+    if (this.heldBox) {
+      counts[this.heldBox.inventoryKey] += this.heldBox.quantity;
+    }
+    return counts;
+  }
+
   public buyInventory(key: InventoryKey): boolean {
     const item = INVENTORY_CATALOG[key];
     if (this.inventory[key] >= item.maxCount) {
       soundManager.playError();
       this.pushToast(`${item.label} is already at max capacity.`, 'warn');
+      return false;
+    }
+    const outstandingDeliveries = this.deliveryBoxes.length + (this.heldBox ? 1 : 0);
+    if (outstandingDeliveries >= DELIVERY_CONFIG.maxBoxes) {
+      soundManager.playError();
+      this.pushToast('Delivery Spot full — unpack boxes first!', 'warn');
       return false;
     }
     if (this.cash < item.cost) {
@@ -1167,19 +1240,90 @@ export class CafeStore {
     }
     this.cash -= item.cost;
     this.dayStats.expenses += item.cost;
-    this.inventory[key] = Math.min(item.maxCount, this.inventory[key] + item.packSize);
     this.questInventoryBought += 1;
+    const label = INVENTORY_SHORT_LABELS[key];
+    const box: DeliveryBox = {
+      id: `box-${this.nextDeliveryBoxId++}`,
+      inventoryKey: key,
+      label,
+      quantity: item.packSize,
+      slotIndex: this.allocateDeliveryBoxSlot(),
+    };
+    this.deliveryBoxes.push(box);
     soundManager.playCash();
-    this.pushToast(
-      key === 'coffeeMachines'
-        ? `Installed Espresso Machine #${this.inventory.coffeeMachines}! Brew speed up.`
-        : `Restocked +${item.packSize} ${item.label}.`,
-      'success',
-    );
+    soundManager.playDeliveryChime();
+    this.pushToast(`Shipment arrived at Delivery Spot! ${label} ×${item.packSize}`, 'success');
     this.checkQuestProgress();
     this.save();
     this.notify();
     return true;
+  }
+
+  public interactDeliverySpot(): boolean {
+    if (this.heldBox) {
+      if (this.deliveryBoxes.length >= DELIVERY_CONFIG.maxBoxes) {
+        soundManager.playError();
+        this.pushToast('Delivery Spot full — unpack boxes first!', 'warn');
+        return false;
+      }
+      const box = this.heldBox;
+      this.heldBox = null;
+      box.slotIndex = this.allocateDeliveryBoxSlot();
+      this.deliveryBoxes.push(box);
+      soundManager.playClick();
+      this.pushToast(`Put ${box.label} back at Delivery Spot.`, 'info');
+      this.save();
+      this.notify();
+      return true;
+    }
+    if (this.deliveryBoxes.length === 0) return false;
+    if (this.carriedItems.length > 0) {
+      soundManager.playError();
+      this.pushToast('Serve or trash food before carrying a box', 'warn');
+      return false;
+    }
+    const box = this.deliveryBoxes.pop();
+    if (!box) return false;
+    this.heldBox = box;
+    soundManager.playClick();
+    this.pushToast(`Picked up ${box.label} ×${box.quantity} — carry it inside to RESTOCK!`, 'info');
+    this.save();
+    this.notify();
+    return true;
+  }
+
+  private restockDeliveryBox(box: DeliveryBox): void {
+    const item = INVENTORY_CATALOG[box.inventoryKey];
+    const nextValue = Math.min(item.maxCount, this.inventory[box.inventoryKey] + box.quantity);
+    this.inventory[box.inventoryKey] = nextValue;
+    this.heldBox = null;
+    soundManager.playServeSuccess();
+    this.emitFeedback({
+      text: `+${box.quantity} ${box.label}`,
+      tone: 'cash',
+      target: { kind: 'world', x: ZONES.storageStation.x, y: 1.55, z: ZONES.storageStation.z },
+    });
+    this.pushToast(`Restocked +${box.quantity} ${box.label}!`, 'success');
+    this.checkQuestProgress();
+    this.save();
+    this.notify();
+  }
+
+  public interactRestockZone(): boolean {
+    if (!this.heldBox) return false;
+    this.restockDeliveryBox(this.heldBox);
+    return true;
+  }
+
+  /** Future Stocker AI hook: picks up and unpacks the next waiting delivery box. */
+  public unloadNextDeliveryBox(): boolean {
+    if (!this.heldBox) {
+      if (this.deliveryBoxes.length === 0) return false;
+      const box = this.deliveryBoxes.pop();
+      if (!box) return false;
+      this.heldBox = box;
+    }
+    return this.interactRestockZone();
   }
 
   public hireCafeStaff(role: CafeStaffRole): boolean {
@@ -2625,6 +2769,9 @@ export class CafeStore {
       toast: this.toast ? { ...this.toast } : null,
       lowStockKeys: this.getLowStockKeys(),
       activeQuest: getQuestHudState(this.currentQuestIndex, this.getQuestMetrics()),
+      pendingDeliveryCount: this.deliveryBoxes.length,
+      heldBoxLabel: this.heldBox ? this.heldBox.label : null,
+      heldBoxQty: this.heldBox ? this.heldBox.quantity : 0,
     };
   }
 
@@ -2645,6 +2792,7 @@ export class CafeStore {
       maxCarryCapacity: this.getMaxCarryCapacity(),
       carriedItems: this.copyCarriedItemsForSnapshot(),
       trayUpgrade: this.getTrayUpgradeInfo(),
+      inboundInventory: this.getInboundInventoryCounts(),
     };
   }
 
@@ -2675,6 +2823,9 @@ export class CafeStore {
       heldDrinkName: this.heldDrinkName,
       trayLevel: this.trayLevel,
       carriedItems: this.copyCarriedItemsForSnapshot(),
+      deliveryBoxes: this.deliveryBoxes.map((box) => ({ ...box })),
+      heldBox: this.heldBox ? { ...this.heldBox } : null,
+      nextDeliveryBoxId: this.nextDeliveryBoxId,
       hiredCafeStaff,
       unlockedDesks: this.unlockedDesks,
       officeWorkers: this.officeWorkers.map((w) => ({
@@ -2822,6 +2973,72 @@ export class CafeStore {
       this.carriedItems.length = maxCapacity;
     }
     this.syncLegacyHeldFields();
+
+    // Delivery boxes: clean defaults for older saves that predate Step 9.
+    this.deliveryBoxes = [];
+    this.heldBox = null;
+    this.nextDeliveryBoxId = 1;
+    if (Number.isFinite(data.nextDeliveryBoxId) && (data.nextDeliveryBoxId ?? 0) >= 1) {
+      this.nextDeliveryBoxId = Math.floor(data.nextDeliveryBoxId ?? 1);
+    }
+    const maxSlots = DELIVERY_CONFIG.gridColumns * DELIVERY_CONFIG.gridRows;
+    const usedDeliveryIds = new Set<string>();
+    const sanitizeDeliveryBox = (raw: unknown): DeliveryBox | null => {
+      if (!raw || typeof raw !== 'object') return null;
+      const entry = raw as Partial<DeliveryBox>;
+      if (!isInventoryKey(entry.inventoryKey)) return null;
+      const rawQty = Number(entry.quantity);
+      const quantity = Number.isFinite(rawQty) ? Math.min(999, Math.floor(rawQty)) : 0;
+      if (quantity <= 0) return null;
+      let id =
+        typeof entry.id === 'string' && entry.id.trim().length > 0
+          ? entry.id.trim().slice(0, 48)
+          : '';
+      if (!id || usedDeliveryIds.has(id)) {
+        id = `box-${this.nextDeliveryBoxId++}`;
+        while (usedDeliveryIds.has(id)) id = `box-${this.nextDeliveryBoxId++}`;
+      }
+      const idMatch = /^box-(\d+)$/.exec(id);
+      if (idMatch) {
+        this.nextDeliveryBoxId = Math.max(this.nextDeliveryBoxId, Number(idMatch[1]) + 1);
+      }
+      usedDeliveryIds.add(id);
+      const rawSlot = Number((entry as { slotIndex?: unknown }).slotIndex);
+      const slotIndex = Number.isFinite(rawSlot)
+        ? Math.max(0, Math.min(maxSlots - 1, Math.floor(rawSlot)))
+        : this.deliveryBoxes.length % Math.max(1, maxSlots);
+      const rawLabel = typeof entry.label === 'string' ? entry.label.trim().slice(0, 24) : '';
+      return {
+        id,
+        inventoryKey: entry.inventoryKey,
+        label: rawLabel.length > 0 ? rawLabel : INVENTORY_SHORT_LABELS[entry.inventoryKey],
+        quantity,
+        slotIndex,
+      };
+    };
+    if (Array.isArray(data.deliveryBoxes)) {
+      for (const raw of data.deliveryBoxes) {
+        if (this.deliveryBoxes.length >= DELIVERY_CONFIG.maxBoxes) break;
+        const box = sanitizeDeliveryBox(raw);
+        if (box) this.deliveryBoxes.push(box);
+      }
+    }
+    if (data.heldBox) {
+      const held = sanitizeDeliveryBox(data.heldBox);
+      if (held) this.heldBox = held;
+    }
+    // Keep the total live delivery count within the configured cap.
+    if (this.heldBox && this.deliveryBoxes.length > DELIVERY_CONFIG.maxBoxes - 1) {
+      this.deliveryBoxes.length = Math.max(0, DELIVERY_CONFIG.maxBoxes - 1);
+    }
+    // Keep the one-loadout invariant: food on the tray and a held box never coexist.
+    if (this.heldBox && this.carriedItems.length > 0) {
+      if (this.deliveryBoxes.length < DELIVERY_CONFIG.maxBoxes) {
+        this.heldBox.slotIndex = this.allocateDeliveryBoxSlot();
+        this.deliveryBoxes.push(this.heldBox);
+      }
+      this.heldBox = null;
+    }
     if (data.hiredCafeStaff) {
       for (const member of this.cafeStaff) {
         const entry = data.hiredCafeStaff[member.id];

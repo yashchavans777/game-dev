@@ -276,7 +276,10 @@ export class OfficePcModal {
 
   private computeBodyKey(data: OfficePcTabData): string {
     if (this.activeTab === 'inventory') {
-      return `inv:${INVENTORY_KEYS.map((k) => `${data.inventory[k]}:${data.cash >= INVENTORY_CATALOG[k].cost ? 1 : 0}`).join('|')}`;
+      return `inv:${INVENTORY_KEYS.map(
+        (k) =>
+          `${data.inventory[k]}:${data.inboundInventory?.[k] ?? 0}:${data.cash >= INVENTORY_CATALOG[k].cost ? 1 : 0}`,
+      ).join('|')}`;
     }
     if (this.activeTab === 'upgrades') {
       const t = data.trayUpgrade;
@@ -377,6 +380,7 @@ export class OfficePcModal {
             const isMax = count >= def.maxCount;
             const isLow = def.lowThreshold > 0 && count <= def.lowThreshold;
             const canAfford = data.cash >= def.cost;
+            const inbound = data.inboundInventory?.[key] ?? 0;
             const btnLabel = isMax
               ? key === 'coffeeMachines'
                 ? 'Max Installed'
@@ -392,6 +396,7 @@ export class OfficePcModal {
                     <strong>${escapeHtml(def.label)}</strong>
                     <div class="pc-badge-row">
                       <span class="stock-pill">${count}/${def.maxCount} ${escapeHtml(def.unit)}</span>
+                      ${inbound > 0 ? `<span class="stock-pill pill-inbound" title="Waiting outside at the Delivery Spot">Inbound: +${inbound}</span>` : ''}
                       ${isLow ? '<span class="stock-pill pill-low">Low Stock</span>' : ''}
                     </div>
                   </div>

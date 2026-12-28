@@ -47,6 +47,9 @@ export interface HudSnapshot {
   carriedItems: HudCarriedItem[];
   lowStockWarning?: boolean;
   activeQuest?: QuestHudState | null;
+  pendingDeliveryCount: number;
+  heldBoxLabel: string | null;
+  heldBoxQty: number;
   orders: HudOrderTicket[];
   prompt: HudPrompt | null;
   toast: HudToast | null;
@@ -94,6 +97,7 @@ const SVG_ICONS: Record<
   | 'endDay'
   | 'camera'
   | 'pc'
+  | 'delivery'
   | 'warn'
   | 'soundOn'
   | 'soundOff',
@@ -109,6 +113,7 @@ const SVG_ICONS: Record<
   endDay: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="13" r="4.6" fill="#FEF08A" stroke="#0B1324" stroke-width="1.9"/><path d="M4 17.5h16M7.5 20.5h9M12 4v2.5M6.2 7.2l1.6 1.6M17.8 7.2l-1.6 1.6" stroke="#FFFDF7" stroke-width="2.1" stroke-linecap="round"/></svg>`,
   camera: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="6.5" width="18" height="12" rx="3" fill="#E0F2FE" stroke="#0B1324" stroke-width="2"/><circle cx="12" cy="12.5" r="3.2" fill="#38BDF8" stroke="#0B1324" stroke-width="1.8"/><path d="M8.5 6.5l1.2-2h4.6l1.2 2" fill="#E0F2FE" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
   pc: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4.5" width="18" height="11.5" rx="2.5" fill="#BAE6FD" stroke="#0B1324" stroke-width="2"/><path d="M8 20h8M12 16v4" stroke="#FFFDF7" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  delivery: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3.5 8.5L12 4l8.5 4.5v8L12 21l-8.5-4.5v-8z" fill="#F5C27B" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M3.5 8.5L12 13l8.5-4.5M12 13v8" stroke="#0B1324" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 4l8.5 4.5-4 2.1L8 6.1 12 4z" fill="#FDE68A" stroke="#0B1324" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   warn: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5L21 19H3L12 3.5z" fill="#FEF08A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M12 9.5v4.5M12 16.5h.01" stroke="#0B1324" stroke-width="2.2" stroke-linecap="round"/></svg>`,
   soundOn: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h4l5-4v13l-5-4H4a1 1 0 01-1-1v-3a1 1 0 011-1z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M16.5 8.5a5 5 0 010 7M19.2 6a8.5 8.5 0 010 12" stroke="#FFFDF7" stroke-width="2.2" stroke-linecap="round"/></svg>`,
   soundOff: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h4l5-4v13l-5-4H4a1 1 0 01-1-1v-3a1 1 0 011-1z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5" stroke="#FEF08A" stroke-width="2.4" stroke-linecap="round"/></svg>`,
@@ -215,6 +220,8 @@ export class CafeHud {
   private lastQuestKey = '';
   private lastQuestStep = -1;
   private lastQuestProgress = -1;
+  private lastUpdateKey = '';
+  private lastDeliveryCount = -1;
 
   private readonly brandNameEl: HTMLElement;
   private readonly floorChipEl: HTMLElement;
@@ -232,6 +239,8 @@ export class CafeHud {
   private readonly ordersPillEl: HTMLElement;
   private readonly ordersEl: HTMLElement;
   private readonly warnEl: HTMLElement;
+  private readonly deliveryEl: HTMLElement;
+  private readonly deliveryCountEl: HTMLElement;
   private readonly camBtn: HTMLButtonElement;
   private readonly camLabelEl: HTMLElement;
   private readonly heldEl: HTMLElement;
@@ -301,6 +310,10 @@ export class CafeHud {
             </span>
             <span class="mini-pill mini-held" data-r="held" hidden></span>
           </div>
+          <span class="mini-pill mini-delivery" data-r="delivery" hidden>
+            <span class="mini-ico">${SVG_ICONS.delivery}</span>
+            <span>Delivery: <strong data-r="delivery-count">0</strong></span>
+          </span>
         </div>
 
         <div class="hud-cluster hud-right" aria-label="Café status and controls">
@@ -413,6 +426,8 @@ export class CafeHud {
     this.ordersPillEl = q('[data-hud="orders"]');
     this.ordersEl = q('[data-r="orders"]');
     this.warnEl = q('[data-r="warn"]');
+    this.deliveryEl = q('[data-r="delivery"]');
+    this.deliveryCountEl = q('[data-r="delivery-count"]');
     this.camBtn = q<HTMLButtonElement>('[data-act="cam"]');
     this.camLabelEl = q('[data-r="cam-label"]');
     this.heldEl = q('[data-r="held"]');
@@ -556,6 +571,55 @@ export class CafeHud {
     this.questBannerEl.hidden = false;
   }
 
+  private buildUpdateKey(snapshot: CafeHudSnapshot): string {
+    const ordersKey = snapshot.activeTickets
+      .map(
+        (ticket) =>
+          `${ticket.id}:${ticket.status}:${ticket.orderType}:${ticket.seatNumber}:${ticket.patience.toFixed(1)}:${ticket.maxPatience.toFixed(1)}:${ticket.drinkName}`,
+      )
+      .join(',');
+    const quest = snapshot.activeQuest;
+    const prompt = snapshot.prompt;
+    const toast = snapshot.toast;
+    return [
+      snapshot.phase,
+      snapshot.cafeName,
+      snapshot.playerFloor,
+      snapshot.dayNumber,
+      snapshot.clockLabel,
+      snapshot.cameraMode,
+      snapshot.level,
+      snapshot.xp,
+      snapshot.xpToNext,
+      snapshot.cash,
+      snapshot.activeCustomers,
+      snapshot.maxSeats,
+      snapshot.popularity,
+      snapshot.profitMultiplier,
+      snapshot.heldItem,
+      snapshot.heldQuality,
+      snapshot.heldPerfect ? 1 : 0,
+      snapshot.heldTray
+        ? `${snapshot.heldTray.hasBurger ? 1 : 0}${snapshot.heldTray.hasFries ? 1 : 0}${snapshot.heldTray.hasCoffee ? 1 : 0}:${snapshot.heldTray.quality}`
+        : '',
+      snapshot.heldBoxLabel ?? '',
+      snapshot.heldBoxQty,
+      snapshot.pendingDeliveryCount,
+      snapshot.trayLevel,
+      snapshot.maxCarryCapacity,
+      snapshot.carriedItems
+        .map((item) => `${item.id}:${item.kind}:${item.label}:${item.quality}`)
+        .join(','),
+      snapshot.lowStockKeys.length,
+      quest
+        ? `${quest.stepNumber}:${quest.progress}:${quest.target}:${quest.textBefore}:${quest.highlight}:${quest.textAfter}:${quest.rewardCash}:${quest.rewardXp}`
+        : '',
+      ordersKey,
+      prompt ? `${prompt.id}:${prompt.keyLabel}:${prompt.actionLabel}:${prompt.detail}` : '',
+      toast ? `${toast.id}:${toast.text}:${toast.tone}` : '',
+    ].join('|');
+  }
+
   public update(snapshot: CafeHudSnapshot): void {
     const visible = snapshot.phase === 'playing';
     if (visible !== this.lastVisible) {
@@ -564,6 +628,9 @@ export class CafeHud {
     }
     if (!visible) return;
 
+    const updateKey = this.buildUpdateKey(snapshot);
+    if (updateKey === this.lastUpdateKey) return;
+    this.lastUpdateKey = updateKey;
     this.render(this.toHudSnapshot(snapshot));
   }
 
@@ -628,6 +695,9 @@ export class CafeHud {
       })),
       lowStockWarning: snapshot.lowStockKeys.length > 0,
       activeQuest: snapshot.activeQuest,
+      pendingDeliveryCount: snapshot.pendingDeliveryCount,
+      heldBoxLabel: snapshot.heldBoxLabel,
+      heldBoxQty: snapshot.heldBoxQty,
       orders,
       prompt: snapshot.prompt
         ? {
@@ -727,17 +797,47 @@ export class CafeHud {
       this.warnEl.hidden = !hasWarn;
     }
 
+    const pendingDelivery = Math.max(0, snap.pendingDeliveryCount ?? 0);
+    if (pendingDelivery !== this.lastDeliveryCount) {
+      const increased = this.lastDeliveryCount >= 0 && pendingDelivery > this.lastDeliveryCount;
+      this.lastDeliveryCount = pendingDelivery;
+      this.deliveryEl.hidden = pendingDelivery <= 0;
+      this.deliveryCountEl.textContent = String(pendingDelivery);
+      if (pendingDelivery > 0) {
+        this.deliveryEl.title = `${pendingDelivery} shipment${pendingDelivery === 1 ? '' : 's'} waiting at the Delivery Spot`;
+      }
+      if (increased) {
+        this.deliveryEl.classList.remove('is-pop');
+        void this.deliveryEl.offsetWidth;
+        this.deliveryEl.classList.add('is-pop');
+      }
+    }
+
     const camLabel = snap.cameraModeLabel ?? 'V · Follow';
     if (camLabel !== this.lastCamLabel) {
       this.lastCamLabel = camLabel;
       this.camLabelEl.textContent = camLabel;
     }
 
-    const heldKey = `${snap.heldItemLabel ?? ''}:${snap.heldBurnt ? 1 : 0}:${snap.heldPerfect ? 1 : 0}`;
+    const heldBoxLabel = snap.heldBoxLabel ?? '';
+    const heldKey = `${snap.heldItemLabel ?? ''}:${snap.heldBurnt ? 1 : 0}:${snap.heldPerfect ? 1 : 0}:${heldBoxLabel}:${snap.heldBoxQty ?? 0}`;
     if (heldKey !== this.lastHeldKey) {
       this.lastHeldKey = heldKey;
-      if (snap.heldItemLabel) {
+      if (heldBoxLabel) {
         this.heldEl.hidden = false;
+        this.heldEl.classList.remove('is-burnt', 'is-perfect');
+        this.heldEl.classList.add('is-box');
+        const boxIcon = document.createElement('span');
+        boxIcon.className = 'mini-ico held-box-ico';
+        boxIcon.innerHTML = SVG_ICONS.delivery;
+        this.heldEl.replaceChildren(
+          boxIcon,
+          document.createTextNode(`${heldBoxLabel} ×${snap.heldBoxQty} · Restock`),
+        );
+        this.triggerPop(this.heldEl);
+      } else if (snap.heldItemLabel) {
+        this.heldEl.hidden = false;
+        this.heldEl.classList.remove('is-box');
         this.heldEl.replaceChildren(document.createTextNode(`Holding: ${snap.heldItemLabel}`));
         if (snap.heldPerfect) {
           const badge = document.createElement('span');
@@ -750,6 +850,7 @@ export class CafeHud {
         this.triggerPop(this.heldEl);
       } else {
         this.heldEl.hidden = true;
+        this.heldEl.classList.remove('is-box');
       }
     }
 
@@ -757,13 +858,15 @@ export class CafeHud {
     const trayKey = [
       snap.trayLevel,
       snap.maxCarryCapacity,
+      snap.heldBoxLabel ?? '',
       snap.carriedItems
         .map((item) => `${item.id}:${item.kind}:${item.label}:${item.quality}`)
         .join(','),
     ].join('|');
     if (trayKey !== this.lastTrayKey) {
       this.lastTrayKey = trayKey;
-      const showTrayBar = snap.carriedItems.length > 0 || snap.trayLevel > 0;
+      const showTrayBar =
+        !snap.heldBoxLabel && (snap.carriedItems.length > 0 || snap.trayLevel > 0);
       this.trayBarEl.hidden = !showTrayBar;
       if (showTrayBar) {
         this.trayBarEl.classList.toggle('is-unlocked', snap.trayLevel > 0);

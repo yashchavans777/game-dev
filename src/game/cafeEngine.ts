@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import { KITCHEN_SLOT_COORDS, OFFICE_DESK_SPOTS, SEAT_SPOTS, WORLD, ZONES } from './constants.ts';
+import {
+  DELIVERY_CONFIG,
+  KITCHEN_SLOT_COORDS,
+  OFFICE_DESK_SPOTS,
+  SEAT_SPOTS,
+  WORLD,
+  ZONES,
+} from './constants.ts';
 import { CollisionSystem } from './collision.ts';
 import { CharacterRig } from './characterRig.ts';
 import { CookingRingOverlay } from './cookingRings.ts';
@@ -605,6 +612,16 @@ export class CafeEngine {
       this.store.manualCleanSeat(prompt.targetSeatId);
       return;
     }
+    if (prompt.id === 'delivery') {
+      this.playerWorkTimer = 0.45;
+      this.store.interactDeliverySpot();
+      return;
+    }
+    if (prompt.id === 'restock') {
+      this.playerWorkTimer = 0.65;
+      this.store.interactRestockZone();
+      return;
+    }
     if (prompt.id === 'trash') {
       this.playerWorkTimer = 0.5;
       this.store.interactTrashBin();
@@ -967,8 +984,14 @@ export class CafeEngine {
   }
 
   private syncDynamicWorld(dt: number): void {
-    // Sync player 3D serving tray + carried item meshes
-    this.playerRig.setCarriedItems(this.store.carriedItems, this.store.trayLevel);
+    // Sync player 3D serving tray + carried item meshes + held cardboard box
+    const heldBoxLabel = this.store.heldBox ? this.store.heldBox.label : null;
+    this.playerRig.setCarriedItems(this.store.carriedItems, this.store.trayLevel, heldBoxLabel);
+    const nearRestock =
+      Boolean(this.store.heldBox) &&
+      Math.hypot(this.playerPos.x - ZONES.storageStation.x, this.playerPos.z - ZONES.storageStation.z) <=
+        DELIVERY_CONFIG.restockRadius + 0.5;
+    this.world.syncDelivery(this.store.deliveryBoxes, nearRestock);
 
     // World fixtures
     this.world.syncInventory(this.store.inventory, this.store.isMachineBrewing());
@@ -1222,6 +1245,33 @@ export class CafeEngine {
         };
       }
     } else {
+      // Exterior Delivery Spot (pick up / drop physical cardboard boxes)
+      const distDelivery = Math.hypot(px - DELIVERY_CONFIG.spot.x, pz - DELIVERY_CONFIG.spot.z);
+      if (distDelivery <= DELIVERY_CONFIG.pickupRadius) {
+        const heldBox = this.store.heldBox;
+        if (heldBox) {
+          prompt = {
+            id: 'delivery',
+            keyLabel: 'E',
+            actionLabel: `Drop ${heldBox.label}`,
+            detail: `Set the ${heldBox.quantity} × ${heldBox.label} box back on the Delivery Spot`,
+          };
+        } else if (this.store.deliveryBoxes.length > 0) {
+          const topBox = this.store.deliveryBoxes[this.store.deliveryBoxes.length - 1];
+          if (topBox) {
+            prompt = {
+              id: 'delivery',
+              keyLabel: 'E',
+              actionLabel: `Pick up ${topBox.label} (+${topBox.quantity})`,
+              detail:
+                this.store.carriedItems.length > 0
+                  ? 'Serve or trash food before carrying a box'
+                  : 'Carry the shipment inside to RESTOCK',
+            };
+          }
+        }
+      }
+
       // Back kitchen line (Prep Rack, Trash Bin, Twin Fryer, Two-Sided Grill, Assembly Pass)
       if (pz <= -6.15 && px >= -6.4 && px <= 4.1) {
         const distPrep = Math.hypot(px - ZONES.prepRack.x, pz - ZONES.prepRack.z);
@@ -1400,13 +1450,23 @@ export class CafeEngine {
 
       if (!prompt) {
         const distStorage = Math.hypot(px - ZONES.storageStation.x, pz - ZONES.storageStation.z);
-        if (distStorage <= 2.4) {
-          prompt = {
-            id: 'storage',
-            keyLabel: 'E',
-            actionLabel: 'Open Supply Console',
-            detail: 'Order drinks, fries, patties, buns & machines',
-          };
+        if (distStorage <= DELIVERY_CONFIG.restockRadius) {
+          const heldBox = this.store.heldBox;
+          if (heldBox) {
+            prompt = {
+              id: 'restock',
+              keyLabel: 'E',
+              actionLabel: `Restock ${heldBox.label} (+${heldBox.quantity})`,
+              detail: `Unpack +${heldBox.quantity} ${heldBox.label} into stock`,
+            };
+          } else {
+            prompt = {
+              id: 'storage',
+              keyLabel: 'E',
+              actionLabel: 'Open Supply Console',
+              detail: 'Order drinks, fries, patties, buns & machines',
+            };
+          }
         }
       }
 
@@ -1481,6 +1541,12 @@ export class CafeEngine {
       rig.dispose();
     }
     this.staffRigs.clear();
+    for (const rig of this.officeWorkerRigs.values()) {
+      rig.dispose();
+    }
+    this.officeWorkerRigs.clear();
+    this.scene.remove(this.world.root);
+    this.world.dispose();
     this.playerRig.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

@@ -219,6 +219,238 @@ export function createOfficeFloorTexture(): THREE.CanvasTexture {
   return texture;
 }
 
+export function createDeliverySpotTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(512, 512);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Soft yellow hazard apron so the staging zone pops against the sidewalk.
+  ctx.fillStyle = 'rgba(250, 204, 21, 0.16)';
+  ctx.beginPath();
+  ctx.roundRect(20, 14, 472, 372, 36);
+  ctx.fill();
+
+  // Dark-outlined yellow dashed perimeter.
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.setLineDash([30, 22]);
+  ctx.strokeStyle = '#0b1324';
+  ctx.lineWidth = 18;
+  ctx.beginPath();
+  ctx.roundRect(20, 14, 472, 372, 36);
+  ctx.stroke();
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.roundRect(20, 14, 472, 372, 36);
+  ctx.stroke();
+  ctx.restore();
+
+  // Corner arrows pointing into the drop grid.
+  ctx.save();
+  ctx.strokeStyle = '#0b1324';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const arrowCorners: Array<[number, number, number, number]> = [
+    [66, 66, 1, 1],
+    [446, 66, -1, 1],
+    [66, 330, 1, -1],
+    [446, 330, -1, -1],
+  ];
+  for (const [ax, ay, sx, sy] of arrowCorners) {
+    ctx.beginPath();
+    ctx.moveTo(ax - 18 * sx, ay);
+    ctx.lineTo(ax + 12 * sx, ay);
+    ctx.lineTo(ax, ay + 12 * sy);
+    ctx.moveTo(ax + 12 * sx, ay);
+    ctx.lineTo(ax, ay - 12 * sy);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Bold outlined label plate along the street-facing edge.
+  ctx.save();
+  ctx.fillStyle = 'rgba(11, 19, 36, 0.9)';
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.roundRect(42, 402, 428, 86, 26);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '900 48px "Avenir Next", "Trebuchet MS", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#0b1324';
+  ctx.strokeText('DELIVERY SPOT', 256, 446, 380);
+  ctx.fillStyle = '#fde047';
+  ctx.fillText('DELIVERY SPOT', 256, 446, 380);
+  ctx.restore();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+export function createRestockZoneTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(512, 384);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.1)';
+  ctx.beginPath();
+  ctx.roundRect(14, 12, 484, 360, 30);
+  ctx.fill();
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.setLineDash([24, 18]);
+  ctx.strokeStyle = '#0b1324';
+  ctx.lineWidth = 16;
+  ctx.beginPath();
+  ctx.roundRect(14, 12, 484, 360, 30);
+  ctx.stroke();
+  ctx.strokeStyle = '#7dd3fc';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.roundRect(14, 12, 484, 360, 30);
+  ctx.stroke();
+  ctx.restore();
+
+  // Downward chevrons indicating where boxes get unpacked.
+  ctx.save();
+  ctx.strokeStyle = '#0b1324';
+  ctx.lineWidth = 12;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let i = 0; i < 2; i += 1) {
+    const cy = 80 + i * 48;
+    ctx.beginPath();
+    ctx.moveTo(196, cy);
+    ctx.lineTo(256, cy + 34);
+    ctx.lineTo(316, cy);
+    ctx.stroke();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(196, cy);
+    ctx.lineTo(256, cy + 34);
+    ctx.lineTo(316, cy);
+    ctx.stroke();
+    ctx.strokeStyle = '#0b1324';
+    ctx.lineWidth = 12;
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(11, 19, 36, 0.86)';
+  ctx.strokeStyle = '#7dd3fc';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.roundRect(84, 260, 344, 86, 24);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '900 52px "Avenir Next", "Trebuchet MS", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#0b1324';
+  ctx.strokeText('RESTOCK', 256, 305, 300);
+  ctx.fillStyle = '#fef08a';
+  ctx.fillText('RESTOCK', 256, 305, 300);
+  ctx.restore();
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+export function createDeliveryBoxLabelTexture(label: string): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(256, 160);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Cream packing sticker with chunky dark outline.
+  ctx.fillStyle = '#fff3d6';
+  ctx.strokeStyle = '#3b2412';
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 244, 148, 18);
+  ctx.fill();
+  ctx.stroke();
+
+  // Small package glyph on the left.
+  ctx.save();
+  ctx.translate(56, 80);
+  ctx.fillStyle = '#f0b56a';
+  ctx.strokeStyle = '#3b2412';
+  ctx.lineWidth = 6;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-24, -10);
+  ctx.lineTo(0, -22);
+  ctx.lineTo(24, -10);
+  ctx.lineTo(24, 20);
+  ctx.lineTo(0, 32);
+  ctx.lineTo(-24, 20);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-24, -10);
+  ctx.lineTo(0, 2);
+  ctx.lineTo(24, -10);
+  ctx.moveTo(0, 2);
+  ctx.lineTo(0, 32);
+  ctx.stroke();
+  ctx.restore();
+
+  // Fit the short label on one or two lines beside the icon.
+  const words = label.trim().toUpperCase().split(/\s+/).filter(Boolean);
+  const lines = words.length > 1 ? words.slice(0, 2) : words;
+  let fontSize = lines.length > 1 ? 31 : 40;
+  const maxWidth = 136;
+  const setFont = (): void => {
+    ctx.font = `900 ${fontSize}px "Avenir Next", "Trebuchet MS", system-ui, sans-serif`;
+  };
+  setFont();
+  while (fontSize > 20 && lines.some((line) => ctx.measureText(line).width > maxWidth)) {
+    fontSize -= 1;
+    setFont();
+  }
+  ctx.fillStyle = '#3b2412';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const lineHeight = fontSize + 6;
+  const startY = 80 - ((lines.length - 1) * lineHeight) / 2;
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, 104, startY + idx * lineHeight, maxWidth);
+  });
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+export function createGoldenGlowTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(128, 128);
+  const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(254, 249, 195, 0.95)');
+  grad.addColorStop(0.32, 'rgba(253, 224, 71, 0.62)');
+  grad.addColorStop(0.68, 'rgba(245, 158, 11, 0.22)');
+  grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export function createWoodSlatLabelTexture(text: string): THREE.CanvasTexture {
   const { canvas, ctx } = createCanvas(512, 128);
   ctx.fillStyle = '#241811';

@@ -271,6 +271,27 @@ export class CafeAudio {
     });
   }
 
+  public playDeliveryChime(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+    const t = ready.ctx.currentTime;
+    // Soft doorbell-like shimmer layered after the cash register sound.
+    this.playTone(ready.ctx, ready.out, {
+      type: 'sine',
+      freq: 1174.66, // D6
+      start: t + 0.08,
+      duration: 0.34,
+      gain: 0.14,
+    });
+    this.playTone(ready.ctx, ready.out, {
+      type: 'triangle',
+      freq: 1567.98, // G6
+      start: t + 0.16,
+      duration: 0.28,
+      gain: 0.08,
+    });
+  }
+
   public playWarningTick(): void {
     const ready = this.getReadyNodes();
     if (!ready) return;

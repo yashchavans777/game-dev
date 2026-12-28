@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { tryLoadGlbCharacter } from './modelLoader.ts';
 import type { LoadedGlbCharacter } from './modelLoader.ts';
+import { createDeliveryBoxLabelTexture } from './signage.ts';
 import type { AnimClip, CarriedItem, CharacterGender } from './types.ts';
 
 type CarriedSlotKind = CarriedItem['kind'];
@@ -53,8 +54,13 @@ export class CharacterRig {
   private readonly carryAnchor: THREE.Group;
   private carryKey = '';
   private hasCarry = false;
+  private hasBox = false;
   private carryBuilt = false;
   private trayGroup: THREE.Group | null = null;
+  private boxGroup: THREE.Group | null = null;
+  private boxLabelMat: THREE.MeshBasicMaterial | null = null;
+  private lastHeldBoxLabel = '';
+  private readonly boxLabelTextures = new Map<string, THREE.CanvasTexture>();
   private carrySlots: CarrySlotRig[] = [];
   private carryMats: CarryMaterialSet | null = null;
 
@@ -397,6 +403,48 @@ export class CharacterRig {
     this.carryAnchor.add(trayGroup);
     this.trayGroup = trayGroup;
 
+    // Reusable held cardboard delivery box (toggled against the tray).
+    const heldBoxMat = new THREE.MeshStandardMaterial({ color: 0xc48a4f, roughness: 0.82 });
+    const heldTapeMat = new THREE.MeshStandardMaterial({ color: 0xf0d29b, roughness: 0.55 });
+    const heldBoxGroup = new THREE.Group();
+    // Kept below shoulder height and wider than the shoulders so the box stays
+    // readable from the third-person follow camera without blocking the view.
+    heldBoxGroup.position.set(0, -0.19, 0.06);
+    const heldBoxW = 0.84;
+    const heldBoxH = 0.38;
+    const heldBoxD = 0.5;
+    const boxBodyMesh = new THREE.Mesh(new THREE.BoxGeometry(heldBoxW, heldBoxH, heldBoxD), heldBoxMat);
+    boxBodyMesh.position.y = heldBoxH / 2;
+    boxBodyMesh.castShadow = true;
+    boxBodyMesh.receiveShadow = true;
+    const boxTapeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.014, heldBoxD + 0.02), heldTapeMat);
+    boxTapeMesh.position.set(0, heldBoxH + 0.002, 0);
+    const boxLabelMat = new THREE.MeshBasicMaterial({ map: null, transparent: true });
+    const boxLabelGeom = new THREE.PlaneGeometry(0.4, 0.25);
+    const heldFrontLabel = new THREE.Mesh(boxLabelGeom, boxLabelMat);
+    heldFrontLabel.position.set(0, heldBoxH * 0.5, heldBoxD / 2 + 0.004);
+    const heldBackLabel = new THREE.Mesh(boxLabelGeom, boxLabelMat);
+    heldBackLabel.rotation.y = Math.PI;
+    heldBackLabel.position.set(0, heldBoxH * 0.5, -(heldBoxD / 2 + 0.004));
+    const heldRightLabel = new THREE.Mesh(boxLabelGeom, boxLabelMat);
+    heldRightLabel.rotation.y = Math.PI / 2;
+    heldRightLabel.position.set(heldBoxW / 2 + 0.004, heldBoxH * 0.5, 0);
+    const heldLeftLabel = new THREE.Mesh(boxLabelGeom, boxLabelMat);
+    heldLeftLabel.rotation.y = -Math.PI / 2;
+    heldLeftLabel.position.set(-(heldBoxW / 2 + 0.004), heldBoxH * 0.5, 0);
+    heldBoxGroup.add(
+      boxBodyMesh,
+      boxTapeMesh,
+      heldFrontLabel,
+      heldBackLabel,
+      heldRightLabel,
+      heldLeftLabel,
+    );
+    heldBoxGroup.visible = false;
+    this.carryAnchor.add(heldBoxGroup);
+    this.boxGroup = heldBoxGroup;
+    this.boxLabelMat = boxLabelMat;
+
     const pattyGeom = new THREE.CylinderGeometry(0.18, 0.18, 0.06, 14);
     const bunGeom = new THREE.SphereGeometry(0.16, 12, 8);
     const wrapperGeom = new THREE.BoxGeometry(0.32, 0.02, 0.28);
@@ -537,9 +585,14 @@ export class CharacterRig {
     }
   }
 
-  public setCarriedItems(items: readonly CarriedItem[], trayLevel: number): void {
+  public setCarriedItems(
+    items: readonly CarriedItem[],
+    trayLevel: number,
+    heldBoxLabel: string | null = null,
+  ): void {
     const clipped = items.slice(0, 4);
-    const key = `${trayLevel}|${clipped
+    const boxLabel = heldBoxLabel ?? '';
+    const key = `${trayLevel}|${boxLabel}|${clipped
       .map(
         (item) =>
           `${item.id}:${item.kind}:${item.quality}:${item.heldQuality}:${
@@ -551,16 +604,31 @@ export class CharacterRig {
       .join(',')}`;
     if (key === this.carryKey) return;
     this.carryKey = key;
-    this.hasCarry = clipped.length > 0;
+    this.hasBox = boxLabel.length > 0;
+    this.hasCarry = !this.hasBox && clipped.length > 0;
 
     this.ensureCarryRig();
     const mats = this.carryMats;
     if (!mats) return;
 
-    const showTray = trayLevel >= 1;
+    if (this.boxGroup) this.boxGroup.visible = this.hasBox;
+    if (this.hasBox && this.boxLabelMat) {
+      if (this.lastHeldBoxLabel !== boxLabel || !this.boxLabelMat.map) {
+        this.lastHeldBoxLabel = boxLabel;
+        let texture = this.boxLabelTextures.get(boxLabel);
+        if (!texture) {
+          texture = createDeliveryBoxLabelTexture(boxLabel);
+          this.boxLabelTextures.set(boxLabel, texture);
+        }
+        this.boxLabelMat.map = texture;
+        this.boxLabelMat.needsUpdate = true;
+      }
+    }
+
+    const showTray = !this.hasBox && trayLevel >= 1;
     if (this.trayGroup) this.trayGroup.visible = showTray;
 
-    if (clipped.length === 0) {
+    if (this.hasBox || clipped.length === 0) {
       for (const slot of this.carrySlots) slot.group.visible = false;
       return;
     }
@@ -636,7 +704,7 @@ export class CharacterRig {
     }
 
     const anim = this.currentAnim;
-    const isCarrying = this.hasCarry;
+    const isCarrying = this.hasCarry || this.hasBox;
     const speed =
       anim === 'run' ? 12.5 : anim === 'walk' ? 7.8 : anim === 'work' ? 6.5 : 2.2;
     this.phase += dt * speed;
@@ -725,8 +793,16 @@ export class CharacterRig {
     });
     for (const geometry of geometries) geometry.dispose();
     for (const material of materials) material.dispose();
+    for (const texture of this.boxLabelTextures.values()) texture.dispose();
+    this.boxLabelTextures.clear();
     this.carrySlots = [];
     this.trayGroup = null;
+    this.boxGroup = null;
+    this.boxLabelMat = null;
+    this.lastHeldBoxLabel = '';
+    this.hasBox = false;
+    this.hasCarry = false;
+    this.carryKey = '';
     this.carryMats = null;
     this.carryBuilt = false;
   }

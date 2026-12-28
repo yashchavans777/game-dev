@@ -135,6 +135,14 @@ export interface ServingTrayUpgradeInfo {
   canAfford: boolean;
 }
 
+export interface DeliveryBox {
+  id: string;
+  inventoryKey: InventoryKey;
+  label: string;
+  quantity: number;
+  slotIndex: number;
+}
+
 export interface AssemblyBoardState {
   hasWrapper: boolean;
   hasBun: boolean;
@@ -265,7 +273,9 @@ export interface InteractionPrompt {
     | 'grill'
     | 'assembly'
     | 'trash'
-    | 'prep-rack';
+    | 'prep-rack'
+    | 'delivery'
+    | 'restock';
   keyLabel: string;
   actionLabel: string;
   detail: string;
@@ -329,6 +339,9 @@ export interface PersistedCafeData {
   kitchenHolding?: Partial<KitchenHoldingState>;
   trayLevel?: number;
   carriedItems?: CarriedItem[];
+  deliveryBoxes?: DeliveryBox[];
+  heldBox?: DeliveryBox | null;
+  nextDeliveryBoxId?: number;
   /** Legacy single-item carry snapshot fields migrated on load. */
   heldItem?: HeldItemKind;
   heldQuality?: GrillQuality;
@@ -387,6 +400,9 @@ export interface CafeHudSnapshot {
   toast: CafeToast | null;
   lowStockKeys: InventoryKey[];
   activeQuest: QuestHudState | null;
+  pendingDeliveryCount: number;
+  heldBoxLabel: string | null;
+  heldBoxQty: number;
 }
 
 export interface OfficePcTabData {
@@ -405,6 +421,7 @@ export interface OfficePcTabData {
   maxCarryCapacity: number;
   carriedItems: CarriedItem[];
   trayUpgrade: ServingTrayUpgradeInfo;
+  inboundInventory: Record<InventoryKey, number>;
 }
 
 export interface BusinessInsight {

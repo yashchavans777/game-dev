@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {
+  DELIVERY_CONFIG,
   ESPRESSO_MACHINE_SLOTS,
+  INVENTORY_SHORT_LABELS,
   OFFICE_DESK_SPOTS,
   SEAT_SPOTS,
   WORLD,
@@ -9,9 +11,13 @@ import {
 import type { CollisionSystem } from './collision.ts';
 import { buildKitchenStations } from './kitchenStations.ts';
 import {
+  createDeliveryBoxLabelTexture,
+  createDeliverySpotTexture,
+  createGoldenGlowTexture,
   createMenuBoardTexture,
   createOfficeFloorTexture,
   createPcScreenTexture,
+  createRestockZoneTexture,
   createStorefrontSignTexture,
   createWoodFloorTexture,
   createWoodSlatLabelTexture,
@@ -19,6 +25,8 @@ import {
 import type {
   AssemblyBoardState,
   CookingSlot,
+  DeliveryBox,
+  InventoryKey,
   InventoryState,
   KitchenHoldingState,
 } from './types.ts';
@@ -35,7 +43,9 @@ export interface CafeWorldHandle {
   ) => void;
   syncSeats: (dirtyIds: Set<number>, drinkingIds: Set<number>) => void;
   syncOfficeDesks: (unlockedDesks: number) => void;
+  syncDelivery: (boxes: DeliveryBox[], restockHighlight: boolean) => void;
   updateAmbient: (dt: number, elapsed: number, pcNearby: boolean, slots: CookingSlot[]) => void;
+  dispose: () => void;
 }
 
 interface SteamPuff {
@@ -398,9 +408,12 @@ export function buildCafeWorld(
     stockMeshes.sugar.group,
   );
 
-  // Floor restock pallet marker
-  const pallet = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 1.2), slatWoodMat);
-  pallet.position.set(7.0, 0.07, -5.0);
+  // Floor restock pallet marker (matches the RESTOCK zone decal footprint)
+  const pallet = new THREE.Mesh(
+    new THREE.BoxGeometry(DELIVERY_CONFIG.restockDecalWidth, 0.14, DELIVERY_CONFIG.restockDecalHeight),
+    slatWoodMat,
+  );
+  pallet.position.set(ZONES.storageStation.x, 0.07, ZONES.storageStation.z);
   pallet.receiveShadow = true;
   root.add(pallet);
 
@@ -671,6 +684,148 @@ export function buildCafeWorld(
     officeDeskGroups.push({ active, locked });
   }
 
+  // ---- Step 9: Delivery Spot (exterior) & Restock Zone (interior) ----
+  const deliverySpotTex = createDeliverySpotTexture();
+  const deliveryDecalMat = new THREE.MeshBasicMaterial({
+    map: deliverySpotTex,
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const deliveryDecal = new THREE.Mesh(
+    new THREE.PlaneGeometry(DELIVERY_CONFIG.deliveryDecalWidth, DELIVERY_CONFIG.deliveryDecalDepth),
+    deliveryDecalMat,
+  );
+  deliveryDecal.rotation.x = -Math.PI / 2;
+  deliveryDecal.position.set(DELIVERY_CONFIG.spot.x, 0.024, DELIVERY_CONFIG.spot.z);
+  deliveryDecal.renderOrder = 1;
+  root.add(deliveryDecal);
+
+  const restockTex = createRestockZoneTexture();
+  const restockDecalMat = new THREE.MeshBasicMaterial({
+    map: restockTex,
+    transparent: true,
+    opacity: 0.86,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const restockDecal = new THREE.Mesh(
+    new THREE.PlaneGeometry(DELIVERY_CONFIG.restockDecalWidth, DELIVERY_CONFIG.restockDecalHeight),
+    restockDecalMat,
+  );
+  restockDecal.rotation.x = -Math.PI / 2;
+  restockDecal.position.set(ZONES.storageStation.x, 0.151, ZONES.storageStation.z);
+  restockDecal.renderOrder = 1;
+  root.add(restockDecal);
+
+  // Pooled stylized cardboard crates (no per-frame geometry/material allocation).
+  const SIDEWALK_TOP_Y = 0.026;
+  const deliveryGridSlots = DELIVERY_CONFIG.gridColumns * DELIVERY_CONFIG.gridRows;
+  const boxBodyGeom = new THREE.BoxGeometry(
+    DELIVERY_CONFIG.boxWidth,
+    DELIVERY_CONFIG.boxHeight,
+    DELIVERY_CONFIG.boxDepth,
+  );
+  const boxTapeGeom = new THREE.BoxGeometry(
+    0.11,
+    0.014,
+    DELIVERY_CONFIG.boxDepth + 0.02,
+  );
+  const boxLabelGeom = new THREE.PlaneGeometry(
+    DELIVERY_CONFIG.boxWidth * 0.66,
+    DELIVERY_CONFIG.boxHeight * 0.58,
+  );
+  const boxBodyMat = new THREE.MeshStandardMaterial({ color: 0xc48a4f, roughness: 0.82 });
+  const boxTapeMat = new THREE.MeshStandardMaterial({ color: 0xf0d29b, roughness: 0.55 });
+
+  const boxLabelTextures = new Map<InventoryKey, THREE.CanvasTexture>();
+  for (const key of Object.keys(INVENTORY_SHORT_LABELS) as InventoryKey[]) {
+    boxLabelTextures.set(key, createDeliveryBoxLabelTexture(INVENTORY_SHORT_LABELS[key]));
+  }
+
+  interface PooledDeliveryBox {
+    group: THREE.Group;
+    labelMat: THREE.MeshBasicMaterial;
+    lastKey: string;
+  }
+  const pooledDeliveryBoxes: PooledDeliveryBox[] = [];
+  for (let i = 0; i < DELIVERY_CONFIG.maxBoxes; i += 1) {
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(boxBodyGeom, boxBodyMat);
+    body.position.y = DELIVERY_CONFIG.boxHeight / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+
+    const tape = new THREE.Mesh(boxTapeGeom, boxTapeMat);
+    tape.position.set(0, DELIVERY_CONFIG.boxHeight + 0.002, 0);
+
+    const labelMat = new THREE.MeshBasicMaterial({
+      map: boxLabelTextures.get('cups') ?? null,
+      transparent: true,
+    });
+    const frontLabel = new THREE.Mesh(boxLabelGeom, labelMat);
+    frontLabel.position.set(0, DELIVERY_CONFIG.boxHeight * 0.5, DELIVERY_CONFIG.boxDepth / 2 + 0.004);
+    const sideLabel = new THREE.Mesh(boxLabelGeom, labelMat);
+    sideLabel.rotation.y = Math.PI / 2;
+    sideLabel.position.set(DELIVERY_CONFIG.boxWidth / 2 + 0.004, DELIVERY_CONFIG.boxHeight * 0.5, 0);
+
+    group.add(body, tape, frontLabel, sideLabel);
+    group.visible = false;
+    root.add(group);
+    pooledDeliveryBoxes.push({ group, labelMat, lastKey: '' });
+  }
+
+  // Animated golden beacon above the Delivery Spot while boxes are waiting.
+  const beaconGlowTex = createGoldenGlowTexture();
+  const beaconGroup = new THREE.Group();
+  beaconGroup.position.set(DELIVERY_CONFIG.spot.x, SIDEWALK_TOP_Y, DELIVERY_CONFIG.spot.z);
+  const beaconGlowMat = new THREE.SpriteMaterial({
+    map: beaconGlowTex,
+    transparent: true,
+    opacity: 0.84,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const beaconGlow = new THREE.Sprite(beaconGlowMat);
+  beaconGlow.scale.set(2.6, 2.6, 1);
+  beaconGlow.position.y = 1.15;
+  const beaconArrowMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.9,
+    roughness: 0.32,
+  });
+  const beaconArrow = new THREE.Group();
+  const arrowShaft = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.3, 0.16), beaconArrowMat);
+  arrowShaft.position.y = 0.18;
+  const arrowHead = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.34, 4), beaconArrowMat);
+  arrowHead.rotation.x = Math.PI;
+  arrowHead.position.y = -0.14;
+  beaconArrow.add(arrowShaft, arrowHead);
+  beaconArrow.position.y = 2.25;
+  const beaconRingMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.55,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const beaconRing = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.75, 32), beaconRingMat);
+  beaconRing.rotation.x = -Math.PI / 2;
+  beaconRing.position.y = 0.03;
+  beaconGroup.add(beaconGlow, beaconArrow, beaconRing);
+  beaconGroup.visible = false;
+  root.add(beaconGroup);
+
+  let lastDeliveryHash = 0;
+  let restockHighlighted = false;
+
   return {
     root,
     updateCafeName: (cafeName: string) => {
@@ -718,6 +873,53 @@ export function buildCafeWorld(
         entry.locked.visible = !isUnlocked;
       });
     },
+    syncDelivery: (boxes: DeliveryBox[], restockHighlight: boolean) => {
+      restockHighlighted = restockHighlight;
+      let hash = 2166136261 ^ boxes.length;
+      for (const box of boxes) {
+        for (let i = 0; i < box.id.length; i += 1) {
+          hash = Math.imul(hash ^ box.id.charCodeAt(i), 16777619);
+        }
+        for (let i = 0; i < box.inventoryKey.length; i += 1) {
+          hash = Math.imul(hash ^ box.inventoryKey.charCodeAt(i), 16777619);
+        }
+        hash = Math.imul(hash ^ box.slotIndex, 16777619);
+        hash = Math.imul(hash ^ box.quantity, 16777619);
+      }
+      if (hash === lastDeliveryHash) return;
+      lastDeliveryHash = hash;
+
+      for (const pooled of pooledDeliveryBoxes) pooled.group.visible = false;
+      const slotCounts = new Array<number>(deliveryGridSlots).fill(0);
+      const limit = Math.min(boxes.length, pooledDeliveryBoxes.length);
+      for (let i = 0; i < limit; i += 1) {
+        const box = boxes[i];
+        const pooled = pooledDeliveryBoxes[i];
+        if (!box || !pooled) continue;
+        const slot = Math.max(0, Math.min(deliveryGridSlots - 1, box.slotIndex));
+        const layer = slotCounts[slot] ?? 0;
+        slotCounts[slot] = layer + 1;
+        const col = slot % DELIVERY_CONFIG.gridColumns;
+        const row = Math.floor(slot / DELIVERY_CONFIG.gridColumns);
+        const x =
+          DELIVERY_CONFIG.spot.x +
+          (col - (DELIVERY_CONFIG.gridColumns - 1) / 2) * DELIVERY_CONFIG.gridSpacingX +
+          DELIVERY_CONFIG.gridOffsetX;
+        const z =
+          DELIVERY_CONFIG.spot.z +
+          (row - (DELIVERY_CONFIG.gridRows - 1) / 2) * DELIVERY_CONFIG.gridSpacingZ +
+          DELIVERY_CONFIG.gridOffsetZ;
+        const y = SIDEWALK_TOP_Y + layer * (DELIVERY_CONFIG.boxHeight + DELIVERY_CONFIG.stackGapY);
+        pooled.group.position.set(x, y, z);
+        pooled.group.visible = true;
+        if (pooled.lastKey !== box.inventoryKey) {
+          pooled.lastKey = box.inventoryKey;
+          pooled.labelMat.map = boxLabelTextures.get(box.inventoryKey) ?? null;
+          pooled.labelMat.needsUpdate = true;
+        }
+      }
+      beaconGroup.visible = boxes.length > 0;
+    },
     updateAmbient: (dt: number, elapsed: number, pcNearby: boolean, slots: CookingSlot[]) => {
       const pulse = 1 + Math.sin(elapsed * 3.8) * 0.1;
       pcBeacon.scale.set(pulse, pulse, 1);
@@ -740,7 +942,52 @@ export function buildCafeWorld(
         puff.mesh.scale.set(s, s, s);
       }
 
+      if (beaconGroup.visible) {
+        beaconArrow.position.y = 2.25 + Math.sin(elapsed * 2.8) * 0.12;
+        const glowPulse = 0.78 + Math.sin(elapsed * 3.6) * 0.18;
+        beaconGlowMat.opacity = glowPulse;
+        const glowSize = 2.45 + Math.sin(elapsed * 3.6) * 0.22;
+        beaconGlow.scale.set(glowSize, glowSize, 1);
+        beaconRingMat.opacity = 0.34 + (0.5 + 0.5 * Math.sin(elapsed * 2.6)) * 0.38;
+        const ringScale = 1 + ((elapsed * 0.85) % 1) * 0.42;
+        beaconRing.scale.setScalar(ringScale);
+      }
+      if (restockHighlighted) {
+        const restockPulse = 0.5 + 0.5 * Math.sin(elapsed * 4.4);
+        restockDecalMat.opacity = 0.84 + restockPulse * 0.16;
+        restockDecalMat.color.setHex(restockPulse > 0.5 ? 0x7dd3fc : 0xbae6fd);
+      } else {
+        restockDecalMat.opacity = 0.84;
+        restockDecalMat.color.setHex(0xffffff);
+      }
+
       kitchen.updateAmbient(dt, elapsed, slots);
+    },
+    dispose: () => {
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materials = new Set<THREE.Material>();
+      const textures = new Set<THREE.Texture>();
+      const collectMaterial = (mat: THREE.Material | THREE.Material[] | undefined): void => {
+        if (!mat) return;
+        const list = Array.isArray(mat) ? mat : [mat];
+        for (const m of list) {
+          materials.add(m);
+          const map = (m as THREE.MeshBasicMaterial).map;
+          if (map) textures.add(map);
+        }
+      };
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.geometry) geometries.add(obj.geometry);
+          collectMaterial(obj.material);
+        } else if (obj instanceof THREE.Sprite) {
+          collectMaterial(obj.material);
+        }
+      });
+      for (const tex of boxLabelTextures.values()) textures.add(tex);
+      for (const tex of textures) tex.dispose();
+      for (const mat of materials) mat.dispose();
+      for (const geom of geometries) geom.dispose();
     },
   };
 }

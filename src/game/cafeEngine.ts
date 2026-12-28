@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import {
+  CHECKOUT_BONUS_RATE,
   DELIVERY_CONFIG,
   KITCHEN_SLOT_COORDS,
   OFFICE_DESK_SPOTS,
+  REGISTER_SPOT,
   SEAT_SPOTS,
   WORLD,
   ZONES,
@@ -25,6 +27,7 @@ import type { CafeWorldHandle } from './worldBuilder.ts';
 
 export interface CafeEngineCallbacks {
   onOpenOfficePc: () => void;
+  onOpenCashRegister: (checkoutId: string) => void;
 }
 
 interface CustomerVisual {
@@ -480,6 +483,93 @@ function drawSeatTicket(
   tex.needsUpdate = true;
 }
 
+const REGISTER_BEACON_CANVAS_SIZE = 192;
+const REGISTER_BEACON_BASE_SCALE = 0.64;
+
+function drawRegisterBeaconTexture(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  count: number,
+): void {
+  const w = canvas.width;
+  const h = canvas.height;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  ctx.clearRect(0, 0, w, h);
+
+  // Soft golden halo
+  const glow = ctx.createRadialGradient(cx, cy, 4, cx, cy, w * 0.5);
+  glow.addColorStop(0, 'rgba(254, 249, 195, 0.95)');
+  glow.addColorStop(0.5, 'rgba(250, 204, 21, 0.52)');
+  glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, w * 0.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Glossy gold coin
+  const r = w * 0.31;
+  ctx.save();
+  const coin = ctx.createLinearGradient(0, cy - r, 0, cy + r);
+  coin.addColorStop(0, '#fff7b2');
+  coin.addColorStop(0.46, '#fde047');
+  coin.addColorStop(1, '#d97706');
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = coin;
+  ctx.fill();
+  ctx.lineWidth = 9;
+  ctx.strokeStyle = '#0b1324';
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - r * 0.42, r * 0.6, r * 0.24, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.46)';
+  ctx.fill();
+  ctx.restore();
+
+  // Bold dollar sign
+  ctx.save();
+  ctx.font = '900 100px "Arial Black", "Avenir Next", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 11;
+  ctx.strokeStyle = '#0b1324';
+  ctx.strokeText('$', cx, cy + 6);
+  ctx.fillStyle = '#fffdf7';
+  ctx.fillText('$', cx, cy + 6);
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#b45309';
+  ctx.strokeText('$', cx, cy + 6);
+  ctx.restore();
+
+  // Count badge when more than one guest is waiting
+  if (count > 1) {
+    const bx = w - 44;
+    const by = 44;
+    const br = 31;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, by, br, 0, Math.PI * 2);
+    ctx.fillStyle = '#ef4444';
+    ctx.fill();
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = '#0b1324';
+    ctx.stroke();
+    const label = count > 9 ? '9+' : String(count);
+    ctx.font = '900 34px "Arial Black", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#7f1d1d';
+    ctx.strokeText(label, bx, by + 1);
+    ctx.fillStyle = '#fffdf7';
+    ctx.fillText(label, bx, by + 1);
+    ctx.restore();
+  }
+}
+
 export class CafeEngine {
   private readonly container: HTMLElement;
   private readonly store: CafeStore;
@@ -517,6 +607,20 @@ export class CafeEngine {
   private readonly smoothCamPos = new THREE.Vector3(0, 5.5, 19.5);
   private readonly smoothCamLook = new THREE.Vector3(0, 2.8, 4.0);
   private modalOpen = false;
+
+  private readonly registerBeaconSprite: THREE.Sprite;
+  private readonly registerBeaconMat: THREE.SpriteMaterial;
+  private readonly registerBeaconTex: THREE.CanvasTexture;
+  private readonly registerBeaconCtx: CanvasRenderingContext2D;
+  private readonly registerBeaconCanvas: HTMLCanvasElement;
+  private registerBeaconLastCount = 0;
+  private registerBeaconOpacity = 0;
+  private readonly registerBeaconPos = new THREE.Vector3(
+    REGISTER_SPOT.beaconX,
+    REGISTER_SPOT.beaconY,
+    REGISTER_SPOT.beaconZ,
+  );
+  private readonly registerBeaconNdc = new THREE.Vector3();
 
   private rafId = 0;
   private lastFrameMs = performance.now();
@@ -561,6 +665,31 @@ export class CafeEngine {
     this.scene.add(this.world.root);
     this.cookingRings = new CookingRingOverlay(this.scene);
 
+    this.registerBeaconCanvas = document.createElement('canvas');
+    this.registerBeaconCanvas.width = REGISTER_BEACON_CANVAS_SIZE;
+    this.registerBeaconCanvas.height = REGISTER_BEACON_CANVAS_SIZE;
+    const beaconCtx = this.registerBeaconCanvas.getContext('2d');
+    if (!beaconCtx) {
+      throw new Error('Could not initialize 2D context for register beacon sprite.');
+    }
+    this.registerBeaconCtx = beaconCtx;
+    this.registerBeaconTex = new THREE.CanvasTexture(this.registerBeaconCanvas);
+    this.registerBeaconTex.colorSpace = THREE.SRGBColorSpace;
+    this.registerBeaconTex.minFilter = THREE.LinearMipmapLinearFilter;
+    this.registerBeaconTex.magFilter = THREE.LinearFilter;
+    this.registerBeaconMat = new THREE.SpriteMaterial({
+      map: this.registerBeaconTex,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      opacity: 0,
+    });
+    this.registerBeaconSprite = new THREE.Sprite(this.registerBeaconMat);
+    this.registerBeaconSprite.position.copy(this.registerBeaconPos);
+    this.registerBeaconSprite.scale.set(REGISTER_BEACON_BASE_SCALE, REGISTER_BEACON_BASE_SCALE, 1);
+    this.registerBeaconSprite.visible = false;
+    this.scene.add(this.registerBeaconSprite);
+
     this.playerGenderBuilt = this.store.gender;
     this.playerRig = this.createPlayerRig(this.store.gender);
     this.playerRig.root.position.copy(this.playerPos);
@@ -590,6 +719,16 @@ export class CafeEngine {
     if (prompt.id === 'office-pc' || prompt.id === 'storage') {
       this.playerWorkTimer = 0.6;
       this.callbacks.onOpenOfficePc();
+      return;
+    }
+    if (prompt.id === 'register') {
+      this.playerWorkTimer = 0.75;
+      const checkoutId = prompt.targetCheckoutId ?? this.store.pendingCheckouts[0]?.id ?? '';
+      if (this.store.checkoutMode === 'register') {
+        this.callbacks.onOpenCashRegister(checkoutId);
+      } else {
+        this.store.quickCheckout(checkoutId || undefined);
+      }
       return;
     }
     if (prompt.id === 'counter') {
@@ -811,6 +950,7 @@ export class CafeEngine {
     this.updateCamera(dt);
     this.syncDynamicWorld(dt);
     this.updatePrompts();
+    this.updateRegisterBeacon(dt);
 
     const pcNearby = this.store.prompt?.id === 'office-pc';
     this.world.updateAmbient(dt, this.elapsed, pcNearby, this.store.cookingSlots);
@@ -1422,13 +1562,43 @@ export class CafeEngine {
       if (!prompt) {
         const distCounter = Math.hypot(px - ZONES.counterFront.x, pz - ZONES.counterFront.z);
         const pending = this.store.orders.filter((o) => o.status === 'needs_order').length;
+        const frontCheckout = this.store.pendingCheckouts[0];
         if (distCounter <= 2.55) {
-          prompt = {
-            id: 'counter',
-            keyLabel: 'E',
-            actionLabel: pending > 0 ? `Take Order (${pending})` : 'Order Counter',
-            detail: pending > 0 ? 'Send guest order ticket to kitchen' : 'Waiting for seated guests',
-          };
+          if (frontCheckout) {
+            const queueCount = this.store.pendingCheckouts.length;
+            const extra = queueCount > 1 ? ` (+${queueCount - 1} more)` : '';
+            if (this.store.checkoutMode === 'register') {
+              const bonus = Math.max(1, Math.round(frontCheckout.billDue * CHECKOUT_BONUS_RATE));
+              prompt = {
+                id: 'register',
+                keyLabel: 'E',
+                actionLabel: `Register ${frontCheckout.orderLabel} ($${frontCheckout.billDue} · +30%)${extra}`,
+                detail:
+                  queueCount > 1
+                    ? `Cash Register · ${queueCount} waiting · exact change earns +$${bonus} bonus`
+                    : `Cash Register mini-game · exact change earns +$${bonus} bonus tip`,
+                targetCheckoutId: frontCheckout.id,
+              };
+            } else {
+              prompt = {
+                id: 'register',
+                keyLabel: 'E',
+                actionLabel: `Checkout ${frontCheckout.orderLabel} ($${frontCheckout.billDue})${extra}`,
+                detail:
+                  queueCount > 1
+                    ? `Quick Checkout · ${queueCount} guests waiting to pay`
+                    : 'Quick Checkout · press E to collect cash',
+                targetCheckoutId: frontCheckout.id,
+              };
+            }
+          } else {
+            prompt = {
+              id: 'counter',
+              keyLabel: 'E',
+              actionLabel: pending > 0 ? `Take Order (${pending})` : 'Order Counter',
+              detail: pending > 0 ? 'Send guest order ticket to kitchen' : 'Waiting for seated guests',
+            };
+          }
         }
       }
 
@@ -1521,6 +1691,72 @@ export class CafeEngine {
     this.store.setPrompt(prompt, floor);
   }
 
+  private updateRegisterBeacon(dt: number): void {
+    const count = this.store.pendingCheckouts.length;
+    if (count > 0 && count !== this.registerBeaconLastCount) {
+      this.registerBeaconLastCount = count;
+      drawRegisterBeaconTexture(this.registerBeaconCtx, this.registerBeaconCanvas, count);
+      this.registerBeaconTex.needsUpdate = true;
+    }
+
+    const active =
+      count > 0 && this.store.phase === 'playing' && this.store.daySummary === null;
+    const bob = Math.sin(this.elapsed * 2.7) * 0.11;
+    this.registerBeaconPos.set(
+      REGISTER_SPOT.beaconX,
+      REGISTER_SPOT.beaconY + bob,
+      REGISTER_SPOT.beaconZ,
+    );
+    this.registerBeaconSprite.position.copy(this.registerBeaconPos);
+
+    const camX = this.camera.position.x;
+    const camY = this.camera.position.y;
+    const camZ = this.camera.position.z;
+    const dx = this.registerBeaconPos.x - camX;
+    const dy = this.registerBeaconPos.y - camY;
+    const dz = this.registerBeaconPos.z - camZ;
+    const dist = Math.hypot(dx, dy, dz);
+
+    let targetOpacity = active ? 1 : 0;
+    if (targetOpacity > 0) {
+      // Smooth far fade
+      if (dist > 13) {
+        targetOpacity *= 1 - smoothstep(13, 30, dist);
+      }
+      // Very close to camera fade
+      if (dist < 3) {
+        targetOpacity *= smoothstep(1.8, 3, dist);
+      }
+      // Hidden when behind / nearly behind the camera
+      if (dist > 0.0001) {
+        const facing =
+          (dx * this.cameraForward.x + dy * this.cameraForward.y + dz * this.cameraForward.z) / dist;
+        if (facing <= 0) {
+          targetOpacity = 0;
+        } else if (facing < 0.18) {
+          targetOpacity *= smoothstep(0, 0.18, facing);
+        }
+      }
+      // Near center-screen protection
+      if (dist < 7) {
+        this.registerBeaconNdc.copy(this.registerBeaconPos).project(this.camera);
+        if (this.registerBeaconNdc.z > -1 && this.registerBeaconNdc.z < 1) {
+          const centerRadius = Math.hypot(this.registerBeaconNdc.x / 0.22, this.registerBeaconNdc.y / 0.28);
+          const centerClear = smoothstep(0.45, 1, centerRadius);
+          const nearBlend = 1 - smoothstep(4.2, 7, dist);
+          targetOpacity *= 1 + (centerClear - 1) * nearBlend;
+        }
+      }
+    }
+
+    const blend = 1 - Math.exp(-10 * Math.max(0.001, dt));
+    this.registerBeaconOpacity += (targetOpacity - this.registerBeaconOpacity) * blend;
+    this.registerBeaconMat.opacity = Math.max(0, Math.min(1, this.registerBeaconOpacity));
+    const scale = REGISTER_BEACON_BASE_SCALE * (1 + Math.sin(this.elapsed * 4.2) * 0.05);
+    this.registerBeaconSprite.scale.set(scale, scale, 1);
+    this.registerBeaconSprite.visible = this.registerBeaconOpacity > 0.015;
+  }
+
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
@@ -1545,6 +1781,9 @@ export class CafeEngine {
       rig.dispose();
     }
     this.officeWorkerRigs.clear();
+    this.scene.remove(this.registerBeaconSprite);
+    this.registerBeaconMat.dispose();
+    this.registerBeaconTex.dispose();
     this.scene.remove(this.world.root);
     this.world.dispose();
     this.playerRig.dispose();

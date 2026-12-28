@@ -169,6 +169,26 @@ export const DELIVERY_CONFIG = {
   restockDecalHeight: 1.55,
 } as const;
 
+/** Step 10: Cash Register checkout tuning. */
+export const CHECKOUT_BONUS_RATE = 0.30;
+export const REGISTER_BILL_DENOMINATIONS = [1, 5, 10, 20] as const;
+/** How long a seated guest enjoys their meal before lining up to pay. */
+export const CHECKOUT_EAT_MIN_SEC = 4.2;
+export const CHECKOUT_EAT_MAX_SEC = 5.8;
+/** Hired waiter/order-manager auto-clears queued checkouts one at a time after this delay. */
+export const CHECKOUT_STAFF_AUTO_DELAY_SEC = 6.0;
+/** World anchor for the register checkout floating popup and overhead $ beacon. */
+export const REGISTER_SPOT = {
+  x: -1.0,
+  z: -1.45,
+  popupX: -1.0,
+  popupY: 2.35,
+  popupZ: -1.15,
+  beaconX: -1.0,
+  beaconY: 2.78,
+  beaconZ: -0.12,
+} as const;
+
 export const INVENTORY_SHORT_LABELS: Record<InventoryKey, string> = {
   cups: 'Cups',
   coffeePowder: 'Beans',

@@ -4,6 +4,7 @@ import { CafeEngine } from './game/cafeEngine.ts';
 import { CafeStore } from './game/store.ts';
 import { createBusinessAdvisor } from './services/businessAdvisor.ts';
 import { DaySummaryOverlay } from './ui/daySummaryOverlay.ts';
+import { CashRegisterModal } from './ui/cashRegisterModal.ts';
 import { CafeHud } from './ui/hud.ts';
 import { OfficePcModal } from './ui/officePcModal.ts';
 import { StartOverlay } from './ui/startOverlay.ts';
@@ -26,6 +27,7 @@ function bootstrap(): void {
   let engine: CafeEngine | null = null;
   let hud: CafeHud | null = null;
   let pcModal: OfficePcModal | null = null;
+  let registerModal: CashRegisterModal | null = null;
   let startOverlay: StartOverlay | null = null;
   let daySummaryOverlay: DaySummaryOverlay | null = null;
 
@@ -45,6 +47,7 @@ function bootstrap(): void {
 
   const openOfficePc = (): void => {
     if (store.phase !== 'playing' || store.daySummary || !pcModal) return;
+    if (registerModal?.isOpen()) return;
     pcModal.open(store.getOfficePcData());
     engine?.setModalOpen(true);
     store.recordOfficePcOpened();
@@ -53,11 +56,33 @@ function bootstrap(): void {
 
   const closeOfficePc = (): void => {
     pcModal?.close();
-    engine?.setModalOpen(false);
+    if (!registerModal?.isOpen()) {
+      engine?.setModalOpen(false);
+    }
+  };
+
+  const openCashRegister = (checkoutId: string): void => {
+    if (store.phase !== 'playing' || store.daySummary || !registerModal) return;
+    if (store.checkoutMode !== 'register' || pcModal?.isOpen()) return;
+    const snap = store.getHudSnapshot();
+    const checkout = snap.frontCheckout;
+    if (!checkout) return;
+    if (checkoutId && checkout.id !== checkoutId) return;
+    registerModal.open(checkout, snap.pendingCheckoutsCount);
+    engine?.setModalOpen(true);
+  };
+
+  const closeCashRegister = (): void => {
+    if (!registerModal?.isOpen()) return;
+    registerModal.close();
+    if (!pcModal?.isOpen()) {
+      engine?.setModalOpen(false);
+    }
   };
 
   engine = new CafeEngine(viewport, store, {
     onOpenOfficePc: openOfficePc,
+    onOpenCashRegister: openCashRegister,
   });
 
   hud = new CafeHud(app, {
@@ -65,11 +90,15 @@ function bootstrap(): void {
       store.toggleCameraMode();
     },
     onOpenOfficePc: openOfficePc,
+    onToggleCheckoutMode: () => {
+      store.toggleCheckoutMode();
+    },
     onInteract: () => {
       engine?.triggerInteract();
     },
     onEndDay: () => {
       closeOfficePc();
+      closeCashRegister();
       store.endDayNow();
     },
   });
@@ -111,6 +140,14 @@ function bootstrap(): void {
     },
   });
 
+  registerModal = new CashRegisterModal(app, {
+    onClose: closeCashRegister,
+    onQuickPay: (checkoutId) => {
+      store.quickCheckout(checkoutId);
+    },
+    onSubmitChange: (checkoutId, givenAmount) => store.submitRegisterChange(checkoutId, givenAmount),
+  });
+
   startOverlay = new StartOverlay(
     app,
     store.cafeName,
@@ -133,7 +170,13 @@ function bootstrap(): void {
   );
 
   const onEscape = (e: KeyboardEvent): void => {
-    if (e.code === 'Escape' && pcModal?.isOpen()) {
+    if (e.code !== 'Escape') return;
+    if (registerModal?.isOpen()) {
+      soundManager.playClick();
+      closeCashRegister();
+      return;
+    }
+    if (pcModal?.isOpen()) {
       soundManager.playClick();
       closeOfficePc();
     }
@@ -146,6 +189,19 @@ function bootstrap(): void {
     daySummaryOverlay?.update(snap.daySummary);
     if (pcModal?.isOpen()) {
       pcModal.update(store.getOfficePcData());
+    }
+    if (registerModal?.isOpen()) {
+      const activeId = registerModal.activeCheckoutId;
+      if (
+        snap.phase !== 'playing' ||
+        snap.daySummary !== null ||
+        !snap.frontCheckout ||
+        (activeId !== null && snap.frontCheckout.id !== activeId)
+      ) {
+        closeCashRegister();
+      } else {
+        registerModal.update(snap.frontCheckout, snap.pendingCheckoutsCount);
+      }
     }
   };
 
@@ -169,6 +225,7 @@ function bootstrap(): void {
       engine?.dispose();
       hud?.destroy();
       pcModal?.destroy();
+      registerModal?.destroy();
       startOverlay?.destroy();
       daySummaryOverlay?.destroy();
     });

@@ -143,6 +143,25 @@ export interface DeliveryBox {
   slotIndex: number;
 }
 
+export type CheckoutMode = 'quick' | 'register';
+
+export interface PendingCheckout {
+  id: string;
+  /** Short ticket label shown in prompts and the register LCD, e.g. "#4 Burger". */
+  orderLabel: string;
+  /** Whole-dollar order total including any Step 7 perfect-serve bonus already earned. */
+  billDue: number;
+  /** Portion of billDue awarded by the Step 7 perfect-serve bonus (0 when not perfect). */
+  perfectBonusIncluded: number;
+  /** Realistic whole-dollar amount handed over, strictly above billDue. */
+  cashTendered: number;
+  /** changeDue = cashTendered - billDue (always a positive integer). */
+  changeDue: number;
+  seatIndex?: number;
+  /** Base + perfect tip bundled into billDue (kept for day-summary tip breakdown). */
+  tipIncluded?: number;
+}
+
 export interface AssemblyBoardState {
   hasWrapper: boolean;
   hasBun: boolean;
@@ -275,12 +294,14 @@ export interface InteractionPrompt {
     | 'trash'
     | 'prep-rack'
     | 'delivery'
-    | 'restock';
+    | 'restock'
+    | 'register';
   keyLabel: string;
   actionLabel: string;
   detail: string;
   targetSeatId?: number;
   targetSlotId?: CookingSlotId;
+  targetCheckoutId?: string;
 }
 
 export interface CafeToast {
@@ -342,6 +363,8 @@ export interface PersistedCafeData {
   deliveryBoxes?: DeliveryBox[];
   heldBox?: DeliveryBox | null;
   nextDeliveryBoxId?: number;
+  checkoutMode?: CheckoutMode;
+  pendingCheckouts?: PendingCheckout[];
   /** Legacy single-item carry snapshot fields migrated on load. */
   heldItem?: HeldItemKind;
   heldQuality?: GrillQuality;
@@ -403,6 +426,9 @@ export interface CafeHudSnapshot {
   pendingDeliveryCount: number;
   heldBoxLabel: string | null;
   heldBoxQty: number;
+  checkoutMode: CheckoutMode;
+  pendingCheckoutsCount: number;
+  frontCheckout: PendingCheckout | null;
 }
 
 export interface OfficePcTabData {

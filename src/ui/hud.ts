@@ -1,6 +1,12 @@
 import { soundManager } from '../game/audio.ts';
 import type { QuestHudState } from '../game/quests.ts';
-import type { CafeHudSnapshot, CarriedItem, CarriedItemQuality, OrderTicketType } from '../game/types.ts';
+import type {
+  CafeHudSnapshot,
+  CarriedItem,
+  CarriedItemQuality,
+  CheckoutMode,
+  OrderTicketType,
+} from '../game/types.ts';
 
 export type HudOrderKind = 'coffee' | 'burger' | 'fries' | 'combo' | 'pastry' | 'drink';
 
@@ -50,6 +56,10 @@ export interface HudSnapshot {
   pendingDeliveryCount: number;
   heldBoxLabel: string | null;
   heldBoxQty: number;
+  checkoutMode: CheckoutMode;
+  pendingCheckoutsCount: number;
+  frontCheckoutLabel: string | null;
+  frontCheckoutBill: number | null;
   orders: HudOrderTicket[];
   prompt: HudPrompt | null;
   toast: HudToast | null;
@@ -67,6 +77,7 @@ export interface HudCallbacks {
   onToggleCamera: () => void;
   onOpenOfficePc: () => void;
   onInteract: () => void;
+  onToggleCheckoutMode?: () => void;
   onMoveVector?: (x: number, y: number) => void;
   onSprintChange?: (sprinting: boolean) => void;
 }
@@ -222,6 +233,9 @@ export class CafeHud {
   private lastQuestProgress = -1;
   private lastUpdateKey = '';
   private lastDeliveryCount = -1;
+  private lastCheckoutKey = '';
+  private lastCheckoutCount = -1;
+  private lastCheckoutMode = '';
 
   private readonly brandNameEl: HTMLElement;
   private readonly floorChipEl: HTMLElement;
@@ -241,6 +255,9 @@ export class CafeHud {
   private readonly warnEl: HTMLElement;
   private readonly deliveryEl: HTMLElement;
   private readonly deliveryCountEl: HTMLElement;
+  private readonly checkoutToggleEl: HTMLButtonElement;
+  private readonly checkoutLabelEl: HTMLElement;
+  private readonly checkoutCountEl: HTMLElement;
   private readonly camBtn: HTMLButtonElement;
   private readonly camLabelEl: HTMLElement;
   private readonly heldEl: HTMLElement;
@@ -310,10 +327,25 @@ export class CafeHud {
             </span>
             <span class="mini-pill mini-held" data-r="held" hidden></span>
           </div>
-          <span class="mini-pill mini-delivery" data-r="delivery" hidden>
-            <span class="mini-ico">${SVG_ICONS.delivery}</span>
-            <span>Delivery: <strong data-r="delivery-count">0</strong></span>
-          </span>
+          <div class="hud-row-sub">
+            <span class="mini-pill mini-delivery" data-r="delivery" hidden>
+              <span class="mini-ico">${SVG_ICONS.delivery}</span>
+              <span>Delivery: <strong data-r="delivery-count">0</strong></span>
+            </span>
+            <button
+              type="button"
+              class="hud-checkout-toggle"
+              data-act="checkout-mode"
+              data-role="checkout-toggle"
+              aria-label="Toggle checkout mode"
+              aria-pressed="false"
+              title="Checkout mode: Quick Checkout"
+            >
+              <span class="checkout-toggle-ico" aria-hidden="true">$</span>
+              <span data-r="checkout-label">Quick $</span>
+              <span class="checkout-count-badge" data-r="checkout-count" hidden>0</span>
+            </button>
+          </div>
         </div>
 
         <div class="hud-cluster hud-right" aria-label="Café status and controls">
@@ -428,6 +460,9 @@ export class CafeHud {
     this.warnEl = q('[data-r="warn"]');
     this.deliveryEl = q('[data-r="delivery"]');
     this.deliveryCountEl = q('[data-r="delivery-count"]');
+    this.checkoutToggleEl = q<HTMLButtonElement>('[data-role="checkout-toggle"]');
+    this.checkoutLabelEl = q('[data-r="checkout-label"]');
+    this.checkoutCountEl = q('[data-r="checkout-count"]');
     this.camBtn = q<HTMLButtonElement>('[data-act="cam"]');
     this.camLabelEl = q('[data-r="cam-label"]');
     this.heldEl = q('[data-r="held"]');
@@ -472,6 +507,9 @@ export class CafeHud {
     });
     q('[data-act="interact"]').addEventListener('click', () => {
       callbacks.onInteract();
+    });
+    this.checkoutToggleEl.addEventListener('click', () => {
+      callbacks.onToggleCheckoutMode?.();
     });
     this.promptBtn.addEventListener('click', () => {
       soundManager.playClick();
@@ -605,6 +643,11 @@ export class CafeHud {
       snapshot.heldBoxLabel ?? '',
       snapshot.heldBoxQty,
       snapshot.pendingDeliveryCount,
+      snapshot.checkoutMode,
+      snapshot.pendingCheckoutsCount,
+      snapshot.frontCheckout
+        ? `${snapshot.frontCheckout.id}:${snapshot.frontCheckout.orderLabel}:${snapshot.frontCheckout.billDue}:${snapshot.frontCheckout.changeDue}`
+        : '',
       snapshot.trayLevel,
       snapshot.maxCarryCapacity,
       snapshot.carriedItems
@@ -698,6 +741,10 @@ export class CafeHud {
       pendingDeliveryCount: snapshot.pendingDeliveryCount,
       heldBoxLabel: snapshot.heldBoxLabel,
       heldBoxQty: snapshot.heldBoxQty,
+      checkoutMode: snapshot.checkoutMode,
+      pendingCheckoutsCount: snapshot.pendingCheckoutsCount,
+      frontCheckoutLabel: snapshot.frontCheckout ? snapshot.frontCheckout.orderLabel : null,
+      frontCheckoutBill: snapshot.frontCheckout ? snapshot.frontCheckout.billDue : null,
       orders,
       prompt: snapshot.prompt
         ? {
@@ -810,6 +857,33 @@ export class CafeHud {
         this.deliveryEl.classList.remove('is-pop');
         void this.deliveryEl.offsetWidth;
         this.deliveryEl.classList.add('is-pop');
+      }
+    }
+
+    const checkoutPending = Math.max(0, snap.pendingCheckoutsCount ?? 0);
+    const checkoutKey = `${snap.checkoutMode}:${checkoutPending}:${snap.frontCheckoutLabel ?? ''}:${snap.frontCheckoutBill ?? ''}`;
+    if (checkoutKey !== this.lastCheckoutKey) {
+      const increased = this.lastCheckoutCount >= 0 && checkoutPending > this.lastCheckoutCount;
+      const modeChanged = this.lastCheckoutMode !== '' && this.lastCheckoutMode !== snap.checkoutMode;
+      this.lastCheckoutKey = checkoutKey;
+      this.lastCheckoutCount = checkoutPending;
+      this.lastCheckoutMode = snap.checkoutMode;
+      const isRegister = snap.checkoutMode === 'register';
+      this.checkoutLabelEl.textContent = isRegister ? 'Register +30%' : 'Quick $';
+      this.checkoutToggleEl.classList.toggle('is-register', isRegister);
+      this.checkoutCountEl.hidden = checkoutPending <= 0;
+      this.checkoutCountEl.textContent = checkoutPending > 99 ? '99+' : String(checkoutPending);
+      this.checkoutToggleEl.setAttribute('aria-pressed', isRegister ? 'true' : 'false');
+      const frontHint = snap.frontCheckoutLabel
+        ? ` Front: ${snap.frontCheckoutLabel} ($${snap.frontCheckoutBill ?? 0}).`
+        : '';
+      this.checkoutToggleEl.title = isRegister
+        ? `Checkout mode: Cash Register (+30% exact-change bonus).${frontHint} ${checkoutPending} waiting to pay. Click to switch to Quick Checkout.`
+        : `Checkout mode: Quick Checkout (1-press E).${frontHint} ${checkoutPending} waiting to pay. Click to switch to Cash Register.`;
+      if (increased || modeChanged) {
+        this.checkoutToggleEl.classList.remove('is-pop');
+        void this.checkoutToggleEl.offsetWidth;
+        this.checkoutToggleEl.classList.add('is-pop');
       }
     }
 

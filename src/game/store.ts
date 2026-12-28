@@ -1,12 +1,17 @@
 import { soundManager } from './audio.ts';
 import {
   CAFE_STAFF_CATALOG,
+  CHECKOUT_BONUS_RATE,
+  CHECKOUT_EAT_MAX_SEC,
+  CHECKOUT_EAT_MIN_SEC,
+  CHECKOUT_STAFF_AUTO_DELAY_SEC,
   DELIVERY_CONFIG,
   INVENTORY_CATALOG,
   INVENTORY_SHORT_LABELS,
   MENU_DRINKS,
   OFFICE_DESK_SPOTS,
   OFFICE_WORKER_CATALOG,
+  REGISTER_SPOT,
   SEAT_SPOTS,
   SERVING_TRAY_CAPACITIES,
   SERVING_TRAY_MAX_LEVEL,
@@ -30,6 +35,7 @@ import type {
   CarriedItem,
   CarriedItemQuality,
   CharacterGender,
+  CheckoutMode,
   CookingPhase,
   CookingSlot,
   CookingSlotId,
@@ -52,6 +58,7 @@ import type {
   OfficeWorker,
   OfficeWorkerTier,
   OrderTicketType,
+  PendingCheckout,
   PersistedCafeData,
   SeatRuntime,
   ServingTrayUpgradeInfo,
@@ -73,6 +80,25 @@ const GRILL_BURN_TEMP = 122;
 const PERFECT_READY_FRACTION = 0.6;
 const PERFECT_TIP_BONUS_RATE = 0.25;
 const PERFECT_BONUS_XP = 5;
+const MAX_PENDING_CHECKOUTS = 32;
+
+interface PendingBillInfo {
+  orderLabel: string;
+  billDue: number;
+  perfectBonusIncluded: number;
+  tipIncluded: number;
+  seatIndex?: number;
+}
+
+/** Next clean whole-dollar tender strictly above the bill, so changeDue is always positive. */
+function computeCashTendered(billDue: number): number {
+  const safe = Math.max(1, Math.ceil(billDue));
+  if (safe < 5) return 5;
+  if (safe < 10) return 10;
+  if (safe < 20) return 20;
+  if (safe < 50) return 50;
+  return (Math.floor(safe / 50) + 1) * 50;
+}
 
 const INVENTORY_KEY_LIST: readonly InventoryKey[] = [
   'cups',
@@ -422,6 +448,11 @@ export class CafeStore {
   public deliveryBoxes: DeliveryBox[] = [];
   public heldBox: DeliveryBox | null = null;
   private nextDeliveryBoxId = 1;
+  public checkoutMode: CheckoutMode = 'quick';
+  public pendingCheckouts: PendingCheckout[] = [];
+  private nextCheckoutId = 1;
+  private pendingBills = new Map<number, PendingBillInfo>();
+  private checkoutStaffTimer = 0;
   public assemblyBoard: AssemblyBoardState = emptyAssemblyBoard();
   public espressoDisplay: EspressoDisplayState = { phase: 'idle', progress: 0 };
   public daySummary: DaySummary | null = null;
@@ -534,6 +565,11 @@ export class CafeStore {
     this.deliveryBoxes = [];
     this.heldBox = null;
     this.nextDeliveryBoxId = 1;
+    this.checkoutMode = 'quick';
+    this.pendingCheckouts = [];
+    this.nextCheckoutId = 1;
+    this.pendingBills.clear();
+    this.checkoutStaffTimer = 0;
     this.heldItem = 'none';
     this.heldQuality = 'raw';
     this.heldPerfect = false;
@@ -2106,14 +2142,11 @@ export class CafeStore {
     const baseTip = Math.round(baseEarned * tipMult);
     const perfectBonus = isPerfectServe ? Math.round(baseEarned * PERFECT_TIP_BONUS_RATE) : 0;
     const tip = baseTip + perfectBonus;
-    const totalEarned = baseEarned + tip;
+    const billDue = baseEarned + tip;
 
-    this.cash += totalEarned;
-    this.totalRevenue += totalEarned;
+    // Payment is collected once at the register checkout, never at serve time.
     this.totalServed += 1;
     this.dayStats.ordersServed += 1;
-    this.dayStats.tips += tip;
-    this.dayStats.revenue += totalEarned;
     if (quality === 'burnt') {
       this.emitFeedback({
         text: 'BURNT!',
@@ -2121,54 +2154,40 @@ export class CafeStore {
         target: { kind: 'seat', seatId },
       });
     } else {
-      this.emitFeedback({
-        text: `+$${baseEarned}`,
-        tone: 'cash',
-        target: { kind: 'seat', seatId },
-      });
       let popupOffset = 0;
-      if (tip > 0) {
-        popupOffset += 0.42;
+      if (isPerfectServe) {
         this.emitFeedback({
-          text: `TIP +$${tip}`,
+          text: '★ PERFECT',
           tone: 'perfect',
           target: { kind: 'seat', seatId },
-          offsetY: popupOffset,
         });
-      }
-      if (isPerfectServe && perfectBonus > 0) {
         popupOffset += 0.42;
-        this.emitFeedback({
-          text: `PERFECT +$${perfectBonus}`,
-          tone: 'perfect',
-          target: { kind: 'seat', seatId },
-          offsetY: popupOffset,
-        });
       }
       this.emitFeedback({
         text: `+${xpGain} XP`,
         tone: 'xp',
         target: { kind: 'seat', seatId },
-        offsetY: popupOffset + 0.42,
+        offsetY: popupOffset,
       });
     }
     this.awardXp(xpGain);
 
     this.orders = this.orders.filter((o) => o.id !== order.id);
     customer.state = 'drinking';
-    customer.stateTimer = 8.0 + Math.random() * 4.0;
+    customer.stateTimer =
+      CHECKOUT_EAT_MIN_SEC + Math.random() * (CHECKOUT_EAT_MAX_SEC - CHECKOUT_EAT_MIN_SEC);
+    this.registerPendingBill(customer.id, order, billDue, perfectBonus, tip);
 
     // Remove only the carried item(s) used for this order
     this.removeCarriedItemsAt(selection.indices);
 
     this.pushToast(
-      `Seat #${seatId + 1} served (${quality})! +$${baseEarned}${tip > 0 ? ` + $${tip} tip` : ''}${
+      `Seat #${seatId + 1} served (${quality})! Bill $${billDue} due at register${
         isPerfectServe ? ` · ★ PERFECT +$${perfectBonus}` : ''
       } · +${xpGain} XP`,
       quality === 'good' ? 'success' : 'warn',
     );
     soundManager.playServeSuccess();
-    soundManager.playCash();
     this.checkQuestProgress();
     this.save();
     this.notify();
@@ -2177,6 +2196,10 @@ export class CafeStore {
 
   public endDayNow(): void {
     if (this.daySummary) return;
+    const autoCollected = this.autoCollectBillsAtClosing();
+    if (autoCollected > 0) {
+      this.emitRegisterPopup(`+$${autoCollected}`, 'cash', 0);
+    }
     this.questDaysCompleted += 1;
     this.checkQuestProgress();
     this.daySummary = {
@@ -2204,6 +2227,9 @@ export class CafeStore {
     this.resetDayStats();
     this.orders = [];
     this.customers = [];
+    this.pendingCheckouts = [];
+    this.pendingBills.clear();
+    this.checkoutStaffTimer = 0;
     this.seats.forEach((s) => {
       s.occupiedBy = null;
     });
@@ -2391,6 +2417,7 @@ export class CafeStore {
 
     this.updateCustomers(dt);
     this.updateCafeStaff(dt);
+    this.updateCheckoutStaff(dt);
     this.updateEspressoDisplay();
     this.updateWarningTicks(dt);
 
@@ -2528,6 +2555,7 @@ export class CafeStore {
         c.anim = 'sit';
         c.stateTimer -= dt;
         if (c.stateTimer <= 0) {
+          this.enqueueCheckoutForCustomer(c);
           c.state = 'leaving';
           c.dirtyLeft = true;
           const seat = this.seats.find((s) => s.seatId === c.seatId);
@@ -2664,57 +2692,273 @@ export class CafeStore {
     const customer = this.customers.find((c) => c.id === order.customerId);
     if (customer) {
       customer.state = 'drinking';
-      customer.stateTimer = 8.5 + Math.random() * 4.5;
+      customer.stateTimer =
+        CHECKOUT_EAT_MIN_SEC + Math.random() * (CHECKOUT_EAT_MAX_SEC - CHECKOUT_EAT_MIN_SEC);
     }
     const mult = this.getProfitMultiplier();
     const earned = Math.round(order.basePrice * mult);
     const baseTip = Math.round(earned * 0.12);
     const perfectBonus = perfect ? Math.round(earned * PERFECT_TIP_BONUS_RATE) : 0;
     const tip = baseTip + perfectBonus;
+    const billDue = earned + tip;
     const xpGain = 15 + (perfect ? PERFECT_BONUS_XP : 0);
-    this.cash += earned + tip;
-    this.totalRevenue += earned + tip;
+
+    // Payment is collected once at the register checkout, never at delivery time.
     this.totalServed += 1;
     this.dayStats.ordersServed += 1;
     this.dayStats.happyGuests += 1;
-    this.dayStats.tips += tip;
-    this.dayStats.revenue += earned + tip;
-    soundManager.playServeSuccess();
-    this.emitFeedback({
-      text: `+$${earned}`,
-      tone: 'cash',
-      target: { kind: 'seat', seatId: order.seatId },
-    });
-    let popupOffset = 0;
-    if (tip > 0) {
-      popupOffset += 0.42;
-      this.emitFeedback({
-        text: `TIP +$${tip}`,
-        tone: 'perfect',
-        target: { kind: 'seat', seatId: order.seatId },
-        offsetY: popupOffset,
-      });
+    if (customer) {
+      this.registerPendingBill(customer.id, order, billDue, perfectBonus, tip);
     }
+    soundManager.playServeSuccess();
+    let popupOffset = 0;
     if (perfect && perfectBonus > 0) {
-      popupOffset += 0.42;
       this.emitFeedback({
-        text: `PERFECT +$${perfectBonus}`,
+        text: '★ PERFECT',
         tone: 'perfect',
         target: { kind: 'seat', seatId: order.seatId },
-        offsetY: popupOffset,
       });
-      soundManager.playCash();
+      popupOffset += 0.42;
     }
     this.emitFeedback({
       text: `+${xpGain} XP`,
       tone: 'xp',
       target: { kind: 'seat', seatId: order.seatId },
-      offsetY: popupOffset + 0.42,
+      offsetY: popupOffset,
     });
     this.awardXp(xpGain);
+    this.pushToast(
+      `Delivered ${order.drinkName} to Seat #${order.seatNumber}! Bill $${billDue} due at register${
+        perfect ? ` · ★ PERFECT +$${perfectBonus}` : ''
+      }.`,
+      'success',
+    );
     this.checkQuestProgress();
     this.save();
     return perfectBonus;
+  }
+
+  private buildCheckoutLabel(order: CustomerOrder): string {
+    let short = 'Coffee';
+    if (order.orderType === 'combo') {
+      short = 'Combo';
+    } else if (order.orderType === 'burger') {
+      short = 'Burger';
+    } else if (order.orderType === 'fries') {
+      short = 'Fries';
+    } else {
+      const drink = order.drinkName.trim() || 'Coffee';
+      short = drink.charAt(0).toUpperCase() + drink.slice(1);
+    }
+    return `#${order.seatNumber} ${short}`;
+  }
+
+  private registerPendingBill(
+    customerId: number,
+    order: CustomerOrder,
+    billDue: number,
+    perfectBonusIncluded: number,
+    tipIncluded: number,
+  ): void {
+    const safeBill = Math.max(1, Math.round(billDue));
+    this.pendingBills.set(customerId, {
+      orderLabel: this.buildCheckoutLabel(order),
+      billDue: safeBill,
+      perfectBonusIncluded: Math.max(0, Math.min(safeBill, Math.round(perfectBonusIncluded))),
+      tipIncluded: Math.max(0, Math.min(safeBill, Math.round(tipIncluded))),
+      seatIndex: order.seatId,
+    });
+  }
+
+  private enqueueCheckoutForCustomer(customer: CustomerEntity): void {
+    const bill = this.pendingBills.get(customer.id);
+    if (!bill) return;
+    this.pendingBills.delete(customer.id);
+    if (this.pendingCheckouts.length >= MAX_PENDING_CHECKOUTS) {
+      // Queue is at its persistence safety cap: settle this bill at base value instead of dropping it.
+      this.cash += bill.billDue;
+      this.totalRevenue += bill.billDue;
+      this.dayStats.revenue += bill.billDue;
+      this.dayStats.tips += bill.tipIncluded;
+      this.save();
+      this.notify();
+      return;
+    }
+    const cashTendered = computeCashTendered(bill.billDue);
+    const checkout: PendingCheckout = {
+      id: `chk-${this.nextCheckoutId++}`,
+      orderLabel: bill.orderLabel,
+      billDue: bill.billDue,
+      perfectBonusIncluded: bill.perfectBonusIncluded,
+      cashTendered,
+      changeDue: cashTendered - bill.billDue,
+      ...(bill.seatIndex !== undefined ? { seatIndex: bill.seatIndex } : {}),
+      tipIncluded: bill.tipIncluded,
+    };
+    const wasEmpty = this.pendingCheckouts.length === 0;
+    this.pendingCheckouts.push(checkout);
+    if (wasEmpty) {
+      soundManager.playOrderBell();
+      this.pushToast(`${checkout.orderLabel} is ready to pay at the counter register!`, 'success');
+    }
+    this.save();
+    this.notify();
+  }
+
+  private emitRegisterPopup(text: string, tone: FeedbackEvent['tone'], offsetY = 0): void {
+    this.emitFeedback({
+      text,
+      tone,
+      target: {
+        kind: 'world',
+        x: REGISTER_SPOT.popupX,
+        y: REGISTER_SPOT.popupY,
+        z: REGISTER_SPOT.popupZ,
+      },
+      offsetY,
+    });
+  }
+
+  private settleCheckoutBill(checkout: PendingCheckout, bonusTip: number): void {
+    const safeBonus = Math.max(0, Math.round(bonusTip));
+    const total = checkout.billDue + safeBonus;
+    this.cash += total;
+    this.totalRevenue += total;
+    this.dayStats.revenue += total;
+    this.dayStats.tips += (checkout.tipIncluded ?? 0) + safeBonus;
+  }
+
+  private collectCheckoutAt(
+    index: number,
+    bonusTip: number,
+    opts: { playSounds: boolean; toastText?: string },
+  ): PendingCheckout | null {
+    const [checkout] = this.pendingCheckouts.splice(index, 1);
+    if (!checkout) return null;
+    this.settleCheckoutBill(checkout, bonusTip);
+    if (opts.playSounds) {
+      soundManager.playCash();
+      if (bonusTip > 0) soundManager.playServeSuccess();
+    }
+    this.emitRegisterPopup(`+$${checkout.billDue}`, 'cash', 0);
+    if (bonusTip > 0) {
+      this.emitRegisterPopup(`CHANGE +$${bonusTip}`, 'perfect', 0.44);
+    }
+    if (opts.toastText) {
+      this.pushToast(opts.toastText, bonusTip > 0 ? 'success' : 'info');
+    }
+    this.checkQuestProgress();
+    this.save();
+    this.notify();
+    return checkout;
+  }
+
+  public setCheckoutMode(mode: CheckoutMode): void {
+    if (mode !== 'quick' && mode !== 'register') return;
+    if (this.checkoutMode === mode) return;
+    this.checkoutMode = mode;
+    soundManager.playClick();
+    this.pushToast(
+      mode === 'register'
+        ? 'Checkout mode: Cash Register (+30% exact change bonus)'
+        : 'Checkout mode: Quick Checkout (1-press E)',
+      'info',
+    );
+    this.save();
+    this.notify();
+  }
+
+  public toggleCheckoutMode(): CheckoutMode {
+    this.setCheckoutMode(this.checkoutMode === 'quick' ? 'register' : 'quick');
+    return this.checkoutMode;
+  }
+
+  public quickCheckout(checkoutId?: string): boolean {
+    const index = checkoutId
+      ? this.pendingCheckouts.findIndex((c) => c.id === checkoutId)
+      : 0;
+    const checkout = index >= 0 ? this.pendingCheckouts[index] : undefined;
+    if (!checkout) {
+      this.pushToast('No pending checkout to collect.', 'info');
+      return false;
+    }
+    const paid = checkout.billDue;
+    const removed = this.collectCheckoutAt(index, 0, {
+      playSounds: true,
+      toastText: `Quick checkout: ${checkout.orderLabel} paid $${paid}.`,
+    });
+    return removed !== null;
+  }
+
+  public submitRegisterChange(
+    checkoutId: string,
+    givenAmount: number,
+  ): { ok: boolean; bonus: number; diff: number } {
+    const index = this.pendingCheckouts.findIndex((c) => c.id === checkoutId);
+    const checkout = index >= 0 ? this.pendingCheckouts[index] : undefined;
+    if (!checkout) {
+      soundManager.playError();
+      return { ok: false, bonus: 0, diff: 0 };
+    }
+    const given = Number.isFinite(givenAmount) ? Math.max(0, Math.round(givenAmount)) : 0;
+    const diff = given - checkout.changeDue;
+    if (diff !== 0) {
+      soundManager.playError();
+      return { ok: false, bonus: 0, diff };
+    }
+    const bonus = Math.max(1, Math.round(checkout.billDue * CHECKOUT_BONUS_RATE));
+    const paid = checkout.billDue;
+    this.collectCheckoutAt(index, bonus, {
+      playSounds: true,
+      toastText: `Exact change! ${checkout.orderLabel} paid $${paid} + $${bonus} register bonus!`,
+    });
+    return { ok: true, bonus, diff: 0 };
+  }
+
+  private updateCheckoutStaff(dt: number): void {
+    if (this.pendingCheckouts.length === 0) {
+      this.checkoutStaffTimer = 0;
+      return;
+    }
+    const staff = this.cafeStaff.find(
+      (s) => (s.id === 'waiter' || s.id === 'orderManager') && s.hired && s.active,
+    );
+    if (!staff) {
+      this.checkoutStaffTimer = 0;
+      return;
+    }
+    this.checkoutStaffTimer += dt;
+    if (this.checkoutStaffTimer < CHECKOUT_STAFF_AUTO_DELAY_SEC) return;
+    this.checkoutStaffTimer = 0;
+    const checkout = this.pendingCheckouts[0];
+    if (!checkout) return;
+    this.collectCheckoutAt(0, 0, {
+      playSounds: true,
+      toastText: `${staff.name} auto-cleared ${checkout.orderLabel} checkout +$${checkout.billDue}.`,
+    });
+  }
+
+  private autoCollectBillsAtClosing(): number {
+    let total = 0;
+    while (this.pendingCheckouts.length > 0) {
+      const checkout = this.pendingCheckouts.shift();
+      if (!checkout) break;
+      total += checkout.billDue;
+      this.cash += checkout.billDue;
+      this.totalRevenue += checkout.billDue;
+      this.dayStats.revenue += checkout.billDue;
+      this.dayStats.tips += checkout.tipIncluded ?? 0;
+    }
+    for (const bill of this.pendingBills.values()) {
+      total += bill.billDue;
+      this.cash += bill.billDue;
+      this.totalRevenue += bill.billDue;
+      this.dayStats.revenue += bill.billDue;
+      this.dayStats.tips += bill.tipIncluded;
+    }
+    this.pendingBills.clear();
+    this.checkoutStaffTimer = 0;
+    return total;
   }
 
   private removeCustomerOrders(customerId: number): void {
@@ -2772,6 +3016,9 @@ export class CafeStore {
       pendingDeliveryCount: this.deliveryBoxes.length,
       heldBoxLabel: this.heldBox ? this.heldBox.label : null,
       heldBoxQty: this.heldBox ? this.heldBox.quantity : 0,
+      checkoutMode: this.checkoutMode,
+      pendingCheckoutsCount: this.pendingCheckouts.length,
+      frontCheckout: this.pendingCheckouts[0] ? { ...this.pendingCheckouts[0] } : null,
     };
   }
 
@@ -2826,6 +3073,8 @@ export class CafeStore {
       deliveryBoxes: this.deliveryBoxes.map((box) => ({ ...box })),
       heldBox: this.heldBox ? { ...this.heldBox } : null,
       nextDeliveryBoxId: this.nextDeliveryBoxId,
+      checkoutMode: this.checkoutMode,
+      pendingCheckouts: this.pendingCheckouts.map((checkout) => ({ ...checkout })),
       hiredCafeStaff,
       unlockedDesks: this.unlockedDesks,
       officeWorkers: this.officeWorkers.map((w) => ({
@@ -3038,6 +3287,70 @@ export class CafeStore {
         this.deliveryBoxes.push(this.heldBox);
       }
       this.heldBox = null;
+    }
+    // Checkout mode & pending register queue (Step 10; safe defaults for legacy saves).
+    this.checkoutMode = data.checkoutMode === 'register' ? 'register' : 'quick';
+    this.pendingCheckouts = [];
+    this.pendingBills.clear();
+    this.nextCheckoutId = 1;
+    this.checkoutStaffTimer = 0;
+    const usedCheckoutIds = new Set<string>();
+    if (Array.isArray(data.pendingCheckouts)) {
+      for (const raw of data.pendingCheckouts) {
+        if (this.pendingCheckouts.length >= MAX_PENDING_CHECKOUTS) break;
+        if (!raw || typeof raw !== 'object') continue;
+        const entry = raw as Partial<PendingCheckout>;
+        const rawBill = Number(entry.billDue);
+        const billDue = Number.isFinite(rawBill) ? Math.max(0, Math.round(rawBill)) : 0;
+        if (billDue <= 0) continue;
+        const rawBonus = Number(entry.perfectBonusIncluded);
+        const perfectBonusIncluded = Number.isFinite(rawBonus)
+          ? clamp(Math.round(rawBonus), 0, billDue)
+          : 0;
+        const rawTendered = Number(entry.cashTendered);
+        let cashTendered = Number.isFinite(rawTendered)
+          ? Math.round(rawTendered)
+          : computeCashTendered(billDue);
+        if (cashTendered <= billDue) cashTendered = computeCashTendered(billDue);
+        const rawChange = Number(entry.changeDue);
+        const changeDue =
+          Number.isFinite(rawChange) && Math.round(rawChange) > 0
+            ? Math.round(rawChange)
+            : cashTendered - billDue;
+        cashTendered = billDue + changeDue;
+        let id =
+          typeof entry.id === 'string' && entry.id.trim().length > 0
+            ? entry.id.trim().slice(0, 48)
+            : '';
+        if (!id || usedCheckoutIds.has(id)) {
+          id = `chk-${this.nextCheckoutId++}`;
+          while (usedCheckoutIds.has(id)) id = `chk-${this.nextCheckoutId++}`;
+        }
+        const idMatch = /^chk-(\d+)$/.exec(id);
+        if (idMatch) {
+          this.nextCheckoutId = Math.max(this.nextCheckoutId, Number(idMatch[1]) + 1);
+        }
+        usedCheckoutIds.add(id);
+        const rawLabel = typeof entry.orderLabel === 'string' ? entry.orderLabel.trim().slice(0, 40) : '';
+        const seatIndex =
+          typeof entry.seatIndex === 'number' && Number.isFinite(entry.seatIndex)
+            ? clamp(Math.floor(entry.seatIndex), 0, SEAT_SPOTS.length - 1)
+            : undefined;
+        const rawTip = Number(entry.tipIncluded);
+        const tipIncluded = Number.isFinite(rawTip)
+          ? clamp(Math.round(rawTip), 0, billDue)
+          : perfectBonusIncluded;
+        this.pendingCheckouts.push({
+          id,
+          orderLabel: rawLabel.length > 0 ? rawLabel : 'Order',
+          billDue,
+          perfectBonusIncluded,
+          cashTendered,
+          changeDue,
+          ...(seatIndex !== undefined ? { seatIndex } : {}),
+          tipIncluded,
+        });
+      }
     }
     if (data.hiredCafeStaff) {
       for (const member of this.cafeStaff) {

@@ -306,6 +306,63 @@ export class CafeAudio {
       gain: 0.14,
     });
   }
+
+  public playComboChime(multiplier: number): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+    const t = ready.ctx.currentTime;
+    const clamped = Math.max(2, Math.min(5, Math.floor(multiplier)));
+    // Gentle rising root/fifth steps for 2x -> 5x.
+    const roots = [587.33, 659.25, 783.99, 880.0]; // D5, E5, G5, A5
+    const root = roots[clamped - 2] ?? 587.33;
+    const fifth = root * 1.498;
+    this.playTone(ready.ctx, ready.out, {
+      type: 'triangle',
+      freq: root,
+      start: t,
+      duration: 0.16,
+      gain: 0.24,
+    });
+    this.playTone(ready.ctx, ready.out, {
+      type: 'sine',
+      freq: fifth,
+      start: t + 0.065,
+      duration: 0.28,
+      gain: 0.28,
+    });
+    if (clamped >= 5) {
+      this.playTone(ready.ctx, ready.out, {
+        type: 'sine',
+        freq: root * 2,
+        start: t + 0.12,
+        duration: 0.3,
+        gain: 0.14,
+      });
+    }
+  }
+
+  public playComboBreak(): void {
+    const ready = this.getReadyNodes();
+    if (!ready) return;
+    const t = ready.ctx.currentTime;
+    // Soft, brief downward two-note fade (gentler than playError).
+    this.playTone(ready.ctx, ready.out, {
+      type: 'triangle',
+      freq: 392.0, // G4
+      endFreq: 311.13, // Eb4
+      start: t,
+      duration: 0.13,
+      gain: 0.18,
+    });
+    this.playTone(ready.ctx, ready.out, {
+      type: 'sine',
+      freq: 261.63, // C4
+      endFreq: 196.0, // G3
+      start: t + 0.11,
+      duration: 0.19,
+      gain: 0.15,
+    });
+  }
 }
 
 export const soundManager = new CafeAudio();

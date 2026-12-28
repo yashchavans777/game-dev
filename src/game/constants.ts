@@ -189,6 +189,25 @@ export const REGISTER_SPOT = {
   beaconZ: -0.12,
 } as const;
 
+/** Step 11: Service Streak & Tip Combo Multiplier tuning. */
+export const COMBO_WINDOW_SECONDS = 28;
+export const COMBO_BASE_TIP_RATE = 0.1;
+export const COMBO_REGISTER_EXTEND_SECONDS = 6;
+
+export interface ComboTierDef {
+  minStreak: number;
+  multiplier: number;
+  label: string;
+}
+
+export const COMBO_TIERS: readonly ComboTierDef[] = [
+  { minStreak: 9, multiplier: 5, label: 'On Fire!' },
+  { minStreak: 6, multiplier: 4, label: 'Rush Hour' },
+  { minStreak: 4, multiplier: 3, label: 'Hot Streak' },
+  { minStreak: 2, multiplier: 2, label: 'Warming Up' },
+  { minStreak: 0, multiplier: 1, label: '' },
+] as const;
+
 export const INVENTORY_SHORT_LABELS: Record<InventoryKey, string> = {
   cups: 'Cups',
   coffeePowder: 'Beans',

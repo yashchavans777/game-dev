@@ -29,6 +29,7 @@ export class CashRegisterModal {
   private readonly backdrop: HTMLElement;
   private readonly orderLabelEl: HTMLElement;
   private readonly perfectChipEl: HTMLElement;
+  private readonly comboChipEl: HTMLElement;
   private readonly subtitleEl: HTMLElement;
   private readonly orderTotalEl: HTMLElement;
   private readonly customerPaidEl: HTMLElement;
@@ -92,7 +93,10 @@ export class CashRegisterModal {
         <div class="reg-lcd" data-role="lcd">
           <div class="reg-lcd-top">
             <span class="reg-order-label" data-role="order-label">#1 Coffee</span>
-            <span class="reg-perfect-chip" data-role="perfect-chip" hidden>★ Perfect</span>
+            <div class="reg-lcd-chips">
+              <span class="reg-perfect-chip" data-role="perfect-chip" hidden>★ Perfect</span>
+              <span class="reg-combo-chip" data-role="combo-chip" hidden>2x Combo</span>
+            </div>
           </div>
           <div class="reg-lcd-rows">
             <div class="reg-lcd-row">
@@ -147,6 +151,7 @@ export class CashRegisterModal {
 
     this.orderLabelEl = this.req('[data-role="order-label"]');
     this.perfectChipEl = this.req('[data-role="perfect-chip"]');
+    this.comboChipEl = this.req('[data-role="combo-chip"]');
     this.subtitleEl = this.req('[data-role="subtitle"]');
     this.orderTotalEl = this.req('[data-role="order-total"]');
     this.customerPaidEl = this.req('[data-role="customer-paid"]');
@@ -305,6 +310,8 @@ export class CashRegisterModal {
   private render(force: boolean): void {
     const checkout = this.active;
     if (!checkout) return;
+    const comboBonus = checkout.comboBonusIncluded ?? 0;
+    const comboMult = checkout.comboMultiplier ?? 1;
     const key = [
       checkout.id,
       checkout.orderLabel,
@@ -312,6 +319,8 @@ export class CashRegisterModal {
       checkout.cashTendered,
       checkout.changeDue,
       checkout.perfectBonusIncluded,
+      comboBonus,
+      comboMult,
       this.givenAmount,
       this.pendingCount,
     ].join('|');
@@ -320,6 +329,13 @@ export class CashRegisterModal {
 
     this.orderLabelEl.textContent = checkout.orderLabel;
     this.perfectChipEl.hidden = checkout.perfectBonusIncluded <= 0;
+    if (comboBonus > 0) {
+      this.comboChipEl.hidden = false;
+      this.comboChipEl.textContent = `${comboMult}x Combo +$${comboBonus}`;
+      this.comboChipEl.title = `${comboMult}x streak combo tip included in Order Total`;
+    } else {
+      this.comboChipEl.hidden = true;
+    }
     this.subtitleEl.textContent =
       this.pendingCount > 1
         ? `Checkout counter · ${this.pendingCount} guests waiting`

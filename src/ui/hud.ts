@@ -60,6 +60,10 @@ export interface HudSnapshot {
   pendingCheckoutsCount: number;
   frontCheckoutLabel: string | null;
   frontCheckoutBill: number | null;
+  comboCount: number;
+  comboMultiplier: number;
+  comboLabel: string;
+  comboTimerRatio: number;
   orders: HudOrderTicket[];
   prompt: HudPrompt | null;
   toast: HudToast | null;
@@ -110,6 +114,7 @@ const SVG_ICONS: Record<
   | 'pc'
   | 'delivery'
   | 'warn'
+  | 'flame'
   | 'soundOn'
   | 'soundOff',
   string
@@ -126,6 +131,7 @@ const SVG_ICONS: Record<
   pc: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4.5" width="18" height="11.5" rx="2.5" fill="#BAE6FD" stroke="#0B1324" stroke-width="2"/><path d="M8 20h8M12 16v4" stroke="#FFFDF7" stroke-width="2.2" stroke-linecap="round"/></svg>`,
   delivery: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3.5 8.5L12 4l8.5 4.5v8L12 21l-8.5-4.5v-8z" fill="#F5C27B" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M3.5 8.5L12 13l8.5-4.5M12 13v8" stroke="#0B1324" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 4l8.5 4.5-4 2.1L8 6.1 12 4z" fill="#FDE68A" stroke="#0B1324" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   warn: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5L21 19H3L12 3.5z" fill="#FEF08A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M12 9.5v4.5M12 16.5h.01" stroke="#0B1324" stroke-width="2.2" stroke-linecap="round"/></svg>`,
+  flame: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12.6 2.6c.4 3.1-1.9 4.7-1.6 7.3.8-1 1.9-1.7 2.8-2.6 2.5 2 4.3 4.8 4.3 7.7a6.1 6.1 0 11-12.2 0c0-2.7 1.3-5.2 3.5-7.4-.1 1.4.4 2.5 1.1 3.1-.5-2.8.5-5.6 2.1-8.1z" fill="#FEF08A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M12.1 14.3c1.6 1 2.4 2.4 1.6 3.9-.8 1.2-2.9 1.2-3.7 0-.8-1.3.2-2.9 2.1-3.9z" fill="#F97316"/></svg>`,
   soundOn: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h4l5-4v13l-5-4H4a1 1 0 01-1-1v-3a1 1 0 011-1z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M16.5 8.5a5 5 0 010 7M19.2 6a8.5 8.5 0 010 12" stroke="#FFFDF7" stroke-width="2.2" stroke-linecap="round"/></svg>`,
   soundOff: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h4l5-4v13l-5-4H4a1 1 0 01-1-1v-3a1 1 0 011-1z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5" stroke="#FEF08A" stroke-width="2.4" stroke-linecap="round"/></svg>`,
   coffee: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 10h11v5a4 4 0 01-4 4H9a4 4 0 01-4-4v-5z" fill="#D97706" stroke="#0B1324" stroke-width="2"/><path d="M16 11.5h2a2.5 2.5 0 010 5h-2" stroke="#0B1324" stroke-width="2"/></svg>`,
@@ -236,6 +242,9 @@ export class CafeHud {
   private lastCheckoutKey = '';
   private lastCheckoutCount = -1;
   private lastCheckoutMode = '';
+  private lastComboKey = '';
+  private lastComboCount = -1;
+  private lastComboRatioStep = -1;
 
   private readonly brandNameEl: HTMLElement;
   private readonly floorChipEl: HTMLElement;
@@ -258,6 +267,11 @@ export class CafeHud {
   private readonly checkoutToggleEl: HTMLButtonElement;
   private readonly checkoutLabelEl: HTMLElement;
   private readonly checkoutCountEl: HTMLElement;
+  private readonly comboBadgeEl: HTMLElement;
+  private readonly comboMultEl: HTMLElement;
+  private readonly comboLabelEl: HTMLElement;
+  private readonly comboCountEl: HTMLElement;
+  private readonly comboFillEl: HTMLElement;
   private readonly camBtn: HTMLButtonElement;
   private readonly camLabelEl: HTMLElement;
   private readonly heldEl: HTMLElement;
@@ -346,6 +360,17 @@ export class CafeHud {
               <span class="checkout-count-badge" data-r="checkout-count" hidden>0</span>
             </button>
           </div>
+          <aside class="hud-combo-badge tier-2" data-role="combo-badge" hidden aria-live="polite">
+            <span class="combo-flame" aria-hidden="true">${SVG_ICONS.flame}</span>
+            <span class="combo-mult-chip" data-r="combo-mult">2x</span>
+            <div class="combo-copy">
+              <strong data-r="combo-label">Warming Up</strong>
+              <small data-r="combo-count">2 streak</small>
+            </div>
+            <div class="combo-timer-track" aria-hidden="true">
+              <div class="combo-timer-fill" data-r="combo-fill"></div>
+            </div>
+          </aside>
         </div>
 
         <div class="hud-cluster hud-right" aria-label="Café status and controls">
@@ -463,6 +488,11 @@ export class CafeHud {
     this.checkoutToggleEl = q<HTMLButtonElement>('[data-role="checkout-toggle"]');
     this.checkoutLabelEl = q('[data-r="checkout-label"]');
     this.checkoutCountEl = q('[data-r="checkout-count"]');
+    this.comboBadgeEl = q('[data-role="combo-badge"]');
+    this.comboMultEl = q('[data-r="combo-mult"]');
+    this.comboLabelEl = q('[data-r="combo-label"]');
+    this.comboCountEl = q('[data-r="combo-count"]');
+    this.comboFillEl = q('[data-r="combo-fill"]');
     this.camBtn = q<HTMLButtonElement>('[data-act="cam"]');
     this.camLabelEl = q('[data-r="cam-label"]');
     this.heldEl = q('[data-r="held"]');
@@ -648,6 +678,9 @@ export class CafeHud {
       snapshot.frontCheckout
         ? `${snapshot.frontCheckout.id}:${snapshot.frontCheckout.orderLabel}:${snapshot.frontCheckout.billDue}:${snapshot.frontCheckout.changeDue}`
         : '',
+      snapshot.comboCount,
+      snapshot.comboMultiplier,
+      snapshot.comboLabel,
       snapshot.trayLevel,
       snapshot.maxCarryCapacity,
       snapshot.carriedItems
@@ -663,6 +696,18 @@ export class CafeHud {
     ].join('|');
   }
 
+  private syncComboBar(comboCount: number, comboTimerRatio: number): void {
+    if (comboCount < 2) {
+      this.lastComboRatioStep = -1;
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1, comboTimerRatio));
+    const step = Math.round(clamped * 200);
+    if (step === this.lastComboRatioStep) return;
+    this.lastComboRatioStep = step;
+    this.comboFillEl.style.transform = `scaleX(${(step / 200).toFixed(3)})`;
+  }
+
   public update(snapshot: CafeHudSnapshot): void {
     const visible = snapshot.phase === 'playing';
     if (visible !== this.lastVisible) {
@@ -670,6 +715,9 @@ export class CafeHud {
       this.root.hidden = !visible;
     }
     if (!visible) return;
+
+    // Update only transform: scaleX(...) on the combo drain bar without rebuilding DOM.
+    this.syncComboBar(snapshot.comboCount, snapshot.comboTimerRatio);
 
     const updateKey = this.buildUpdateKey(snapshot);
     if (updateKey === this.lastUpdateKey) return;
@@ -745,6 +793,10 @@ export class CafeHud {
       pendingCheckoutsCount: snapshot.pendingCheckoutsCount,
       frontCheckoutLabel: snapshot.frontCheckout ? snapshot.frontCheckout.orderLabel : null,
       frontCheckoutBill: snapshot.frontCheckout ? snapshot.frontCheckout.billDue : null,
+      comboCount: snapshot.comboCount,
+      comboMultiplier: snapshot.comboMultiplier,
+      comboLabel: snapshot.comboLabel,
+      comboTimerRatio: snapshot.comboTimerRatio,
       orders,
       prompt: snapshot.prompt
         ? {
@@ -884,6 +936,34 @@ export class CafeHud {
         this.checkoutToggleEl.classList.remove('is-pop');
         void this.checkoutToggleEl.offsetWidth;
         this.checkoutToggleEl.classList.add('is-pop');
+      }
+    }
+
+    const comboActive = snap.comboCount >= 2 && snap.comboMultiplier >= 2;
+    const comboKey = comboActive
+      ? `${snap.comboCount}:${snap.comboMultiplier}:${snap.comboLabel}`
+      : 'off';
+    if (comboKey !== this.lastComboKey) {
+      const increased = this.lastComboCount >= 0 && snap.comboCount > this.lastComboCount;
+      this.lastComboKey = comboKey;
+      this.lastComboCount = snap.comboCount;
+      this.comboBadgeEl.hidden = !comboActive;
+      if (comboActive) {
+        const tier = Math.max(2, Math.min(5, snap.comboMultiplier));
+        this.comboBadgeEl.classList.remove('tier-2', 'tier-3', 'tier-4', 'tier-5');
+        this.comboBadgeEl.classList.add(`tier-${tier}`);
+        this.comboMultEl.textContent = `${tier}x`;
+        this.comboLabelEl.textContent = snap.comboLabel || 'Combo Streak';
+        this.comboCountEl.textContent = `${snap.comboCount} streak`;
+        this.comboBadgeEl.title = `${tier}x tip combo (${snap.comboCount} consecutive serves)`;
+        this.syncComboBar(snap.comboCount, snap.comboTimerRatio);
+        if (increased) {
+          this.comboBadgeEl.classList.remove('is-combo-pop');
+          void this.comboBadgeEl.offsetWidth;
+          this.comboBadgeEl.classList.add('is-combo-pop');
+        }
+      } else {
+        this.comboBadgeEl.classList.remove('is-combo-pop');
       }
     }
 

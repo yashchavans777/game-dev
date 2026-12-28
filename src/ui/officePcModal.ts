@@ -319,6 +319,7 @@ export class OfficePcModal {
       data.totalRevenue,
       data.totalServed,
       data.cleanliness,
+      data.bestStreak,
       this.lastInsight?.headline ?? '',
       this.lastInsight?.tip ?? '',
     ].join('|');
@@ -675,6 +676,10 @@ export class OfficePcModal {
         <div class="pc-stat-tile is-machines">
           <span>Espresso Machines</span>
           <strong>${data.inventory.coffeeMachines}/${INVENTORY_CATALOG.coffeeMachines.maxCount}</strong>
+        </div>
+        <div class="pc-stat-tile is-streak">
+          <span>Best Streak</span>
+          <strong>${data.bestStreak} ${data.bestStreak === 1 ? 'serve' : 'serves'}</strong>
         </div>
       </div>
     `;

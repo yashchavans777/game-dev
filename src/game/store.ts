@@ -5,6 +5,10 @@ import {
   CHECKOUT_EAT_MAX_SEC,
   CHECKOUT_EAT_MIN_SEC,
   CHECKOUT_STAFF_AUTO_DELAY_SEC,
+  COMBO_BASE_TIP_RATE,
+  COMBO_REGISTER_EXTEND_SECONDS,
+  COMBO_TIERS,
+  COMBO_WINDOW_SECONDS,
   DELIVERY_CONFIG,
   INVENTORY_CATALOG,
   INVENTORY_SHORT_LABELS,
@@ -18,6 +22,7 @@ import {
   SERVING_TRAY_UPGRADE_COSTS,
   STORAGE_KEY,
   ZONES,
+  type ComboTierDef,
 } from './constants.ts';
 import {
   QUEST_LIST,
@@ -86,6 +91,8 @@ interface PendingBillInfo {
   orderLabel: string;
   billDue: number;
   perfectBonusIncluded: number;
+  comboBonusIncluded: number;
+  comboMultiplier: number;
   tipIncluded: number;
   seatIndex?: number;
 }
@@ -453,6 +460,11 @@ export class CafeStore {
   private nextCheckoutId = 1;
   private pendingBills = new Map<number, PendingBillInfo>();
   private checkoutStaffTimer = 0;
+  public comboCount = 0;
+  public comboTimer = 0;
+  public readonly comboMaxWindow = COMBO_WINDOW_SECONDS;
+  public bestStreak = 0;
+  private comboPaused = false;
   public assemblyBoard: AssemblyBoardState = emptyAssemblyBoard();
   public espressoDisplay: EspressoDisplayState = { phase: 'idle', progress: 0 };
   public daySummary: DaySummary | null = null;
@@ -570,6 +582,8 @@ export class CafeStore {
     this.nextCheckoutId = 1;
     this.pendingBills.clear();
     this.checkoutStaffTimer = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
     this.heldItem = 'none';
     this.heldQuality = 'raw';
     this.heldPerfect = false;
@@ -584,6 +598,50 @@ export class CafeStore {
     this.officeWorkers = [];
     this.customers = [];
     this.orders = [];
+  }
+
+  public setComboPaused(paused: boolean): void {
+    this.comboPaused = paused;
+  }
+
+  private getComboTier(streak: number): ComboTierDef {
+    for (const tier of COMBO_TIERS) {
+      if (streak >= tier.minStreak) return tier;
+    }
+    return { minStreak: 0, multiplier: 1, label: '' };
+  }
+
+  private breakCombo(
+    reason: 'burnt' | 'angry' | 'expired',
+    target: FeedbackEvent['target'],
+    offsetY = 0,
+  ): void {
+    if (this.comboCount <= 0 && this.comboTimer <= 0) return;
+    const prevCount = this.comboCount;
+    const prevTier = this.getComboTier(prevCount);
+    this.comboCount = 0;
+    this.comboTimer = 0;
+
+    if (prevTier.multiplier >= 2) {
+      soundManager.playComboBreak();
+      this.emitFeedback({
+        text: 'STREAK LOST',
+        tone: 'warn',
+        target,
+        offsetY,
+      });
+      const detail =
+        reason === 'burnt'
+          ? 'burnt dish served'
+          : reason === 'angry'
+            ? 'guest walked out'
+            : 'timer expired';
+      this.pushToast(`${prevTier.multiplier}x streak lost (${detail}).`, 'warn');
+    }
+    if (reason === 'expired') {
+      this.save();
+      this.notify();
+    }
   }
 
   private resetDayStats(): void {
@@ -1157,6 +1215,7 @@ export class CafeStore {
       this.xp = 0;
       this.cleanliness = 100;
       this.unlockedDesks = 1;
+      this.bestStreak = 0;
       this.currentQuestIndex = 0;
       this.questOfficePcOpened = 0;
       this.questInventoryBought = 0;
@@ -2091,7 +2150,14 @@ export class CafeStore {
             tone: 'warn',
             target: { kind: 'seat', seatId },
           });
-          this.pushToast(`Served burnt food to Seat #${seatId + 1}! Guest walked out (-6 Pop).`, 'warn');
+          const hadActiveStreak = this.getComboTier(this.comboCount).multiplier >= 2;
+          this.breakCombo('burnt', { kind: 'seat', seatId }, 0.42);
+          this.pushToast(
+            `Served burnt food to Seat #${seatId + 1}! Guest walked out (-6 Pop)${
+              hadActiveStreak ? ' · Streak lost!' : ''
+            }.`,
+            'warn',
+          );
           this.save();
           this.notify();
           return true;
@@ -2112,7 +2178,7 @@ export class CafeStore {
 
     const tray: HeldTrayContents = selection.tray;
 
-    // Complete delivery with quality & speed tip calculation
+    // Complete delivery with quality, speed & streak combo tip calculation
     const quality: GrillQuality = order.needsBurger ? tray.quality : 'good';
     const patienceRatio = clamp(customer.patience / customer.maxPatience, 0, 1);
     const mult = this.getProfitMultiplier();
@@ -2137,11 +2203,35 @@ export class CafeStore {
       this.ratingPenalty = clamp(this.ratingPenalty + 5, 0, 40);
     }
 
+    let comboMultiplier = 1;
+    let comboTipBonus = 0;
+    let leveledUpCombo = false;
+    let comboTierLabel = '';
+    let hadActiveStreakOnBurnt = false;
+    if (quality === 'burnt') {
+      hadActiveStreakOnBurnt = this.getComboTier(this.comboCount).multiplier >= 2;
+    } else {
+      const prevTier = this.getComboTier(this.comboCount);
+      this.comboCount += 1;
+      this.comboTimer = this.comboMaxWindow;
+      if (this.comboCount > this.bestStreak) {
+        this.bestStreak = this.comboCount;
+      }
+      const nextTier = this.getComboTier(this.comboCount);
+      comboMultiplier = nextTier.multiplier;
+      comboTierLabel = nextTier.label;
+      leveledUpCombo = nextTier.multiplier > prevTier.multiplier;
+      if (comboMultiplier >= 2) {
+        const baseComboTip = Math.max(1, Math.round(order.basePrice * COMBO_BASE_TIP_RATE));
+        comboTipBonus = baseComboTip * comboMultiplier;
+      }
+    }
+
     const isPerfectServe = quality === 'good' && Boolean(tray.perfect);
     if (isPerfectServe) xpGain += PERFECT_BONUS_XP;
     const baseTip = Math.round(baseEarned * tipMult);
     const perfectBonus = isPerfectServe ? Math.round(baseEarned * PERFECT_TIP_BONUS_RATE) : 0;
-    const tip = baseTip + perfectBonus;
+    const tip = baseTip + perfectBonus + comboTipBonus;
     const billDue = baseEarned + tip;
 
     // Payment is collected once at the register checkout, never at serve time.
@@ -2153,6 +2243,7 @@ export class CafeStore {
         tone: 'warn',
         target: { kind: 'seat', seatId },
       });
+      this.breakCombo('burnt', { kind: 'seat', seatId }, 0.42);
     } else {
       let popupOffset = 0;
       if (isPerfectServe) {
@@ -2160,6 +2251,24 @@ export class CafeStore {
           text: '★ PERFECT',
           tone: 'perfect',
           target: { kind: 'seat', seatId },
+        });
+        popupOffset += 0.42;
+      }
+      if (leveledUpCombo) {
+        this.emitFeedback({
+          text: `${comboMultiplier}x TIP COMBO!`,
+          tone: comboMultiplier >= 5 ? 'level' : 'perfect',
+          target: { kind: 'seat', seatId },
+          offsetY: popupOffset,
+        });
+        popupOffset += 0.42;
+      }
+      if (comboTipBonus > 0) {
+        this.emitFeedback({
+          text: `COMBO +$${comboTipBonus}`,
+          tone: 'perfect',
+          target: { kind: 'seat', seatId },
+          offsetY: popupOffset,
         });
         popupOffset += 0.42;
       }
@@ -2176,18 +2285,35 @@ export class CafeStore {
     customer.state = 'drinking';
     customer.stateTimer =
       CHECKOUT_EAT_MIN_SEC + Math.random() * (CHECKOUT_EAT_MAX_SEC - CHECKOUT_EAT_MIN_SEC);
-    this.registerPendingBill(customer.id, order, billDue, perfectBonus, tip);
+    this.registerPendingBill(
+      customer.id,
+      order,
+      billDue,
+      perfectBonus,
+      tip,
+      comboTipBonus,
+      comboMultiplier,
+    );
 
     // Remove only the carried item(s) used for this order
     this.removeCarriedItemsAt(selection.indices);
 
+    const comboNote =
+      comboTipBonus > 0
+        ? ` · ${comboMultiplier}x ${leveledUpCombo ? `${comboTierLabel} ` : ''}Combo +$${comboTipBonus}`
+        : hadActiveStreakOnBurnt
+          ? ' · Streak lost!'
+          : '';
     this.pushToast(
       `Seat #${seatId + 1} served (${quality})! Bill $${billDue} due at register${
         isPerfectServe ? ` · ★ PERFECT +$${perfectBonus}` : ''
-      } · +${xpGain} XP`,
+      }${comboNote} · +${xpGain} XP`,
       quality === 'good' ? 'success' : 'warn',
     );
     soundManager.playServeSuccess();
+    if (leveledUpCombo) {
+      soundManager.playComboChime(comboMultiplier);
+    }
     this.checkQuestProgress();
     this.save();
     this.notify();
@@ -2230,6 +2356,8 @@ export class CafeStore {
     this.pendingCheckouts = [];
     this.pendingBills.clear();
     this.checkoutStaffTimer = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
     this.seats.forEach((s) => {
       s.occupiedBy = null;
     });
@@ -2366,6 +2494,12 @@ export class CafeStore {
     }
 
     this.brewingFlashTimer = Math.max(0, this.brewingFlashTimer - dt);
+    if (this.comboCount > 0 && !this.comboPaused) {
+      this.comboTimer = Math.max(0, this.comboTimer - dt);
+      if (this.comboTimer <= 0) {
+        this.breakCombo('expired', { kind: 'player' });
+      }
+    }
     this.updateCookingSlots(dt);
 
     // Dirty table penalty drifts cleanliness gently downward
@@ -2549,7 +2683,14 @@ export class CafeStore {
           this.ratingPenalty = clamp(this.ratingPenalty + 4, 0, 40);
           const seat = this.seats.find((s) => s.seatId === c.seatId);
           if (seat && seat.occupiedBy === c.id) seat.occupiedBy = null;
-          this.pushToast(`Seat #${c.seatId + 1} walked out! Rating -4 Pop.`, 'warn');
+          const hadActiveStreak = this.getComboTier(this.comboCount).multiplier >= 2;
+          this.breakCombo('angry', { kind: 'seat', seatId: c.seatId });
+          this.pushToast(
+            `Seat #${c.seatId + 1} walked out! Rating -4 Pop${
+              hadActiveStreak ? ' · Streak lost!' : ''
+            }.`,
+            'warn',
+          );
         }
       } else if (c.state === 'drinking') {
         c.anim = 'sit';
@@ -2759,12 +2900,16 @@ export class CafeStore {
     billDue: number,
     perfectBonusIncluded: number,
     tipIncluded: number,
+    comboBonusIncluded = 0,
+    comboMultiplier = 1,
   ): void {
     const safeBill = Math.max(1, Math.round(billDue));
     this.pendingBills.set(customerId, {
       orderLabel: this.buildCheckoutLabel(order),
       billDue: safeBill,
       perfectBonusIncluded: Math.max(0, Math.min(safeBill, Math.round(perfectBonusIncluded))),
+      comboBonusIncluded: Math.max(0, Math.min(safeBill, Math.round(comboBonusIncluded))),
+      comboMultiplier: Math.max(1, Math.min(5, Math.round(comboMultiplier))),
       tipIncluded: Math.max(0, Math.min(safeBill, Math.round(tipIncluded))),
       seatIndex: order.seatId,
     });
@@ -2794,6 +2939,12 @@ export class CafeStore {
       changeDue: cashTendered - bill.billDue,
       ...(bill.seatIndex !== undefined ? { seatIndex: bill.seatIndex } : {}),
       tipIncluded: bill.tipIncluded,
+      ...(bill.comboBonusIncluded > 0
+        ? {
+            comboBonusIncluded: bill.comboBonusIncluded,
+            comboMultiplier: bill.comboMultiplier,
+          }
+        : {}),
     };
     const wasEmpty = this.pendingCheckouts.length === 0;
     this.pendingCheckouts.push(checkout);
@@ -2908,9 +3059,14 @@ export class CafeStore {
     }
     const bonus = Math.max(1, Math.round(checkout.billDue * CHECKOUT_BONUS_RATE));
     const paid = checkout.billDue;
+    if (this.comboCount > 0) {
+      this.comboTimer = Math.min(this.comboMaxWindow, this.comboTimer + COMBO_REGISTER_EXTEND_SECONDS);
+    }
     this.collectCheckoutAt(index, bonus, {
       playSounds: true,
-      toastText: `Exact change! ${checkout.orderLabel} paid $${paid} + $${bonus} register bonus!`,
+      toastText: `Exact change! ${checkout.orderLabel} paid $${paid} + $${bonus} register bonus${
+        this.comboCount > 0 ? ` · +${COMBO_REGISTER_EXTEND_SECONDS}s streak` : ''
+      }!`,
     });
     return { ok: true, bonus, diff: 0 };
   }
@@ -3019,6 +3175,14 @@ export class CafeStore {
       checkoutMode: this.checkoutMode,
       pendingCheckoutsCount: this.pendingCheckouts.length,
       frontCheckout: this.pendingCheckouts[0] ? { ...this.pendingCheckouts[0] } : null,
+      comboCount: this.comboCount,
+      comboMultiplier: this.getComboTier(this.comboCount).multiplier,
+      comboLabel: this.getComboTier(this.comboCount).label,
+      comboTimerRatio:
+        this.comboCount > 0 && this.comboMaxWindow > 0
+          ? clamp(this.comboTimer / this.comboMaxWindow, 0, 1)
+          : 0,
+      bestStreak: this.bestStreak,
     };
   }
 
@@ -3040,6 +3204,7 @@ export class CafeStore {
       carriedItems: this.copyCarriedItemsForSnapshot(),
       trayUpgrade: this.getTrayUpgradeInfo(),
       inboundInventory: this.getInboundInventoryCounts(),
+      bestStreak: this.bestStreak,
     };
   }
 
@@ -3075,6 +3240,9 @@ export class CafeStore {
       nextDeliveryBoxId: this.nextDeliveryBoxId,
       checkoutMode: this.checkoutMode,
       pendingCheckouts: this.pendingCheckouts.map((checkout) => ({ ...checkout })),
+      bestStreak: this.bestStreak,
+      comboCount: this.comboCount,
+      comboTimer: Number(this.comboTimer.toFixed(2)),
       hiredCafeStaff,
       unlockedDesks: this.unlockedDesks,
       officeWorkers: this.officeWorkers.map((w) => ({
@@ -3340,6 +3508,14 @@ export class CafeStore {
         const tipIncluded = Number.isFinite(rawTip)
           ? clamp(Math.round(rawTip), 0, billDue)
           : perfectBonusIncluded;
+        const rawComboBonus = Number(entry.comboBonusIncluded);
+        const comboBonusIncluded = Number.isFinite(rawComboBonus)
+          ? clamp(Math.round(rawComboBonus), 0, billDue)
+          : 0;
+        const rawComboMult = Number(entry.comboMultiplier);
+        const comboMultiplier = Number.isFinite(rawComboMult)
+          ? clamp(Math.round(rawComboMult), 1, 5)
+          : 1;
         this.pendingCheckouts.push({
           id,
           orderLabel: rawLabel.length > 0 ? rawLabel : 'Order',
@@ -3349,8 +3525,30 @@ export class CafeStore {
           changeDue,
           ...(seatIndex !== undefined ? { seatIndex } : {}),
           tipIncluded,
+          ...(comboBonusIncluded > 0
+            ? { comboBonusIncluded, comboMultiplier: Math.max(2, comboMultiplier) }
+            : {}),
         });
       }
+    }
+    this.bestStreak = Number.isFinite(data.bestStreak)
+      ? Math.max(0, Math.floor(Number(data.bestStreak)))
+      : 0;
+    const savedComboCount = Number.isFinite(data.comboCount)
+      ? Math.max(0, Math.floor(Number(data.comboCount)))
+      : 0;
+    const savedComboTimer = Number.isFinite(data.comboTimer)
+      ? clamp(Number(data.comboTimer), 0, this.comboMaxWindow)
+      : 0;
+    if (savedComboCount > 0 && savedComboTimer > 0) {
+      this.comboCount = savedComboCount;
+      this.comboTimer = savedComboTimer;
+    } else {
+      this.comboCount = 0;
+      this.comboTimer = 0;
+    }
+    if (this.comboCount > this.bestStreak) {
+      this.bestStreak = this.comboCount;
     }
     if (data.hiredCafeStaff) {
       for (const member of this.cafeStaff) {

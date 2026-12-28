@@ -705,6 +705,7 @@ export class CafeEngine {
 
   public setModalOpen(open: boolean): void {
     this.modalOpen = open;
+    this.store.setComboPaused(open);
     if (open) {
       this.keysDown.clear();
       this.isDraggingCamera = false;

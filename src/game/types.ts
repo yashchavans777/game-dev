@@ -158,8 +158,12 @@ export interface PendingCheckout {
   /** changeDue = cashTendered - billDue (always a positive integer). */
   changeDue: number;
   seatIndex?: number;
-  /** Base + perfect tip bundled into billDue (kept for day-summary tip breakdown). */
+  /** Base + perfect + combo tip bundled into billDue (kept for day-summary tip breakdown). */
   tipIncluded?: number;
+  /** Portion of billDue awarded by the Step 11 service streak combo bonus. */
+  comboBonusIncluded?: number;
+  /** Service streak multiplier (2–5) active when this bill was served. */
+  comboMultiplier?: number;
 }
 
 export interface AssemblyBoardState {
@@ -365,6 +369,9 @@ export interface PersistedCafeData {
   nextDeliveryBoxId?: number;
   checkoutMode?: CheckoutMode;
   pendingCheckouts?: PendingCheckout[];
+  bestStreak?: number;
+  comboCount?: number;
+  comboTimer?: number;
   /** Legacy single-item carry snapshot fields migrated on load. */
   heldItem?: HeldItemKind;
   heldQuality?: GrillQuality;
@@ -429,6 +436,11 @@ export interface CafeHudSnapshot {
   checkoutMode: CheckoutMode;
   pendingCheckoutsCount: number;
   frontCheckout: PendingCheckout | null;
+  comboCount: number;
+  comboMultiplier: number;
+  comboLabel: string;
+  comboTimerRatio: number;
+  bestStreak: number;
 }
 
 export interface OfficePcTabData {
@@ -448,6 +460,7 @@ export interface OfficePcTabData {
   carriedItems: CarriedItem[];
   trayUpgrade: ServingTrayUpgradeInfo;
   inboundInventory: Record<InventoryKey, number>;
+  bestStreak: number;
 }
 
 export interface BusinessInsight {

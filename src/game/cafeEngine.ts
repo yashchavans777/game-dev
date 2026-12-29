@@ -27,6 +27,8 @@ import { buildCafeWorld } from './worldBuilder.ts';
 import type { CafeWorldHandle } from './worldBuilder.ts';
 import { setupCafeLighting } from './cafeLighting.ts';
 import type { CafeLightingHandle } from './cafeLighting.ts';
+import { createCafeSky } from './cafeSky.ts';
+import type { CafeSkyHandle } from './cafeSky.ts';
 
 export interface CafeEngineCallbacks {
   onOpenOfficePc: () => void;
@@ -612,6 +614,7 @@ export class CafeEngine {
   private playerRunning = false;
   private readonly cameraController = new ProCameraController();
   private readonly lighting: CafeLightingHandle;
+  private readonly sky: CafeSkyHandle;
   private modalOpen = false;
 
   private readonly registerBeaconSprite: THREE.Sprite;
@@ -651,8 +654,7 @@ export class CafeEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xd7e8f7);
-    this.scene.fog = new THREE.Fog(0xd7e8f7, 30, 82);
+    this.scene.fog = new THREE.Fog(0xd7e8f7, 30, 82); // colour is re-matched by cafeSky
 
     this.camera = new THREE.PerspectiveCamera(52, width / height, 0.2, 120);
     this.camera.position.set(0, 5.5, 19.5);
@@ -664,6 +666,7 @@ export class CafeEngine {
     this.world = buildCafeWorld(this.store.cafeName, this.collision);
     this.scene.add(this.world.root);
     this.lighting = setupCafeLighting(this.scene, this.renderer);
+    this.sky = createCafeSky(this.scene);
     this.cookingRings = new CookingRingOverlay(this.scene);
 
     this.registerBeaconCanvas = document.createElement('canvas');
@@ -931,6 +934,7 @@ export class CafeEngine {
     this.world.updateAmbient(dt, this.elapsed, pcNearby, this.store.cookingSlots);
 
     this.lighting.update(this.elapsed);
+    this.sky.update(dt, this.elapsed);
     this.renderer.render(this.scene, this.camera);
     this.flushFeedbackEvents();
     this.rafId = requestAnimationFrame(this.loop);
@@ -1767,6 +1771,7 @@ export class CafeEngine {
     this.scene.remove(this.world.root);
     this.world.dispose();
     this.playerRig.dispose();
+    this.sky.dispose();
     this.lighting.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();

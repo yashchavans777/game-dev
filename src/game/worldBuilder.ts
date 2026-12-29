@@ -83,6 +83,9 @@ export function buildCafeWorld(
   const lib = createCafeMaterialLibrary();
   const floor1Mat = lib.woodFloor;
   const floor2Mat = lib.officeFloor;
+  // Multiplies the roughness maps: slightly softer reflections, still far from a mirror
+  floor1Mat.roughness = 0.9;
+  floor2Mat.roughness = 0.92;
   const plasterMat = lib.wallPlaster;
   const accentWallMat = new THREE.MeshStandardMaterial({ color: 0x2f241d, roughness: 0.82 });
   const slatWoodMat = lib.woodCounter;
@@ -91,6 +94,25 @@ export function buildCafeWorld(
   const darkMetalMat = lib.darkMetal;
   const chromeMat = lib.brushedSteel;
   const glassMat = lib.windowGlass;
+  glassMat.color.setHex(0x9fc4de); // darker diffuse = less milky
+  glassMat.opacity = 0.14;
+  glassMat.roughness = 0.04;
+  glassMat.clearcoat = 1;
+  glassMat.clearcoatRoughness = 0.04;
+  glassMat.side = THREE.FrontSide; // boxes are closed, so this halves the haze layers
+
+  // Sky-tinted sheen at grazing angles only; head-on view stays clear
+  const glassSheen = { value: 0.5 };
+  glassMat.onBeforeCompile = (shader) => {
+    shader.uniforms['uGlassSheen'] = glassSheen;
+    shader.fragmentShader = `uniform float uGlassSheen;\n${shader.fragmentShader}`.replace(
+      '#include <opaque_fragment>',
+      `float glassFresnel = pow(1.0 - saturate(dot(normal, geometryViewDir)), 4.0);
+      outgoingLight += vec3(0.35, 0.55, 0.75) * glassFresnel * uGlassSheen;
+      diffuseColor.a = mix(diffuseColor.a, 0.42, glassFresnel);
+      #include <opaque_fragment>`,
+    );
+  };
   const lampGlowMat = new THREE.MeshStandardMaterial({
     color: 0xfff0cc,
     emissive: 0xffb85c,
@@ -875,6 +897,7 @@ export function buildCafeWorld(
         restockDecalMat.color.setHex(0xffffff);
       }
 
+      glassSheen.value = 0.5 + Math.sin(elapsed * 0.35) * 0.08;
       kitchen.updateAmbient(dt, elapsed, slots);
     },
     dispose: () => {

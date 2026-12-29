@@ -11,6 +11,13 @@ import {
 import type { CollisionSystem } from './collision.ts';
 import { buildKitchenStations } from './kitchenStations.ts';
 import {
+  createDetailedEspressoMachine,
+  createDetailedPendantLamp,
+  createDetailedPlanter,
+  createDetailedSeatingFurniture,
+  createDetailedTallPlant,
+} from './cafeProps.ts';
+import {
   createDeliveryBoxLabelTexture,
   createDeliverySpotTexture,
   createGoldenGlowTexture,
@@ -78,11 +85,6 @@ export function buildCafeWorld(
   const darkMetalMat = lib.darkMetal;
   const chromeMat = lib.brushedSteel;
   const glassMat = lib.windowGlass;
-  const warmFabricMat = lib.fabricChair(0xb45309);
-  const sageFabricMat = lib.fabricChair(0x3f6f5e);
-  const cushionCreamMat = lib.fabricChair(0xe7dfd3);
-  const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f7d4d, roughness: 0.72 });
-  const potMat = new THREE.MeshStandardMaterial({ color: 0xc26e45, roughness: 0.82 });
   const lampGlowMat = new THREE.MeshStandardMaterial({
     color: 0xfff0cc,
     emissive: 0xffb85c,
@@ -110,7 +112,7 @@ export function buildCafeWorld(
 
   // Subtle decorative street planters outside glass facade
   for (const px of [-5.8, -3.1, 3.1, 5.8]) {
-    root.add(createPlanter(px, 0, 10.2, slatWoodMat, leafMat));
+    root.add(createDetailedPlanter(px, 0, 10.2));
   }
 
   // ---- Floor 1 slab ----
@@ -262,13 +264,7 @@ export function buildCafeWorld(
     [6.4, 4.3],
   ];
   for (const [lx, lz] of pendantPositions) {
-    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.6, 8), darkMetalMat);
-    cord.position.set(lx, 4.35, lz);
-    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.28, 14, 1, true), darkMetalMat);
-    shade.position.set(lx, 3.55, lz);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), lampGlowMat);
-    bulb.position.set(lx, 3.43, lz);
-    root.add(cord, shade, bulb);
+    root.add(createDetailedPendantLamp(lx, lz, lampGlowMat));
   }
 
   // ---- Floor 1: Front Counter / Order Station ----
@@ -348,7 +344,7 @@ export function buildCafeWorld(
   });
 
   ESPRESSO_MACHINE_SLOTS.forEach((slot, idx) => {
-    const machine = createEspressoMachine(chromeMat, darkMetalMat);
+    const machine = createDetailedEspressoMachine();
     machine.position.set(slot.x, 1.04, slot.z);
     machine.visible = idx === 0;
     root.add(machine);
@@ -416,29 +412,20 @@ export function buildCafeWorld(
   const servedCupIndicators = new Map<number, THREE.Mesh>();
 
   for (const spot of SEAT_SPOTS) {
-    const { tableGroup, chairCollider, tableCollider } = createSeatingFurniture(
-      spot,
-      darkWoodMat,
-      slatWoodMat,
-      darkMetalMat,
-      warmFabricMat,
-      sageFabricMat,
-      cushionCreamMat,
-    );
-    root.add(tableGroup);
+    root.add(createDetailedSeatingFurniture(spot));
 
+    const tableR = spot.style === 'bistro' ? 0.52 : spot.style === 'lounge' ? 0.46 : 0.62;
+    const halfX = spot.style === 'booth' ? 0.66 : tableR;
+    const halfZ = spot.style === 'booth' ? 0.4 : tableR;
     collision.addBox(
       `table-${spot.id}`,
-      tableCollider.minX,
-      tableCollider.maxX,
-      tableCollider.minZ,
-      tableCollider.maxZ,
+      spot.tableX - halfX,
+      spot.tableX + halfX,
+      spot.tableZ - halfZ,
+      spot.tableZ + halfZ,
       0,
       1.1,
     );
-    if (chairCollider) {
-      // Keep tiny chair collider off the player seat path for smooth navigation
-    }
 
     // Dirty mug + napkin cluster (shown after guest leaves)
     const dirty = new THREE.Group();
@@ -470,9 +457,9 @@ export function buildCafeWorld(
   }
 
   // Decorative indoor plants on Floor 1
-  root.add(createTallPlant(-9.1, 0, 7.6, potMat, leafMat));
-  root.add(createTallPlant(9.0, 0, 7.6, potMat, leafMat));
-  root.add(createTallPlant(4.0, 0, 7.8, potMat, leafMat));
+  root.add(createDetailedTallPlant(-9.1, 0, 7.6));
+  root.add(createDetailedTallPlant(9.0, 0, 7.6));
+  root.add(createDetailedTallPlant(4.0, 0, 7.8));
 
   // ---- Staircase (West side: z=2.5 at y=0 up to z=-4.3 at y=4.2) ----
   const stairGroup = new THREE.Group();
@@ -652,8 +639,8 @@ export function buildCafeWorld(
   collision.addBox('office-shelf', 2.05, 4.35, -9.1, -8.35, f2Y, f2Y + 2.3);
 
   // Office plants & growth poster
-  root.add(createTallPlant(9.0, f2Y, -7.8, potMat, leafMat));
-  root.add(createTallPlant(8.8, f2Y, -1.6, potMat, leafMat));
+  root.add(createDetailedTallPlant(9.0, f2Y, -7.8));
+  root.add(createDetailedTallPlant(8.8, f2Y, -1.6));
 
   const growthFrame = new THREE.Mesh(
     new THREE.BoxGeometry(2.2, 1.15, 0.08),
@@ -997,30 +984,6 @@ export function buildCafeWorld(
   };
 }
 
-function createEspressoMachine(chromeMat: THREE.Material, darkMat: THREE.Material): THREE.Group {
-  const g = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.16, 0.62), darkMat);
-  base.position.y = 0.08;
-  base.castShadow = true;
-  base.receiveShadow = true;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.56, 0.52), chromeMat);
-  body.position.set(0, 0.42, -0.04);
-  body.castShadow = true;
-  body.receiveShadow = true;
-  const topTray = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.06, 0.44), darkMat);
-  topTray.position.set(0, 0.72, -0.04);
-  topTray.receiveShadow = true;
-  const headL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.16, 10), darkMat);
-  headL.position.set(-0.22, 0.36, 0.24);
-  const headR = headL.clone();
-  headR.position.x = 0.22;
-  const wand = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.26, 8), chromeMat);
-  wand.position.set(0.36, 0.28, 0.22);
-  wand.rotation.z = -0.35;
-  g.add(base, body, topTray, headL, headR, wand);
-  return g;
-}
-
 function createStockCrate(
   x: number,
   z: number,
@@ -1051,120 +1014,6 @@ function createStockCrate(
       box.position.y = (0.55 * clamped) / 2;
       box.visible = ratio > 0.005;
     },
-  };
-}
-
-function createSeatingFurniture(
-  spot: (typeof SEAT_SPOTS)[number],
-  darkWoodMat: THREE.Material,
-  slatWoodMat: THREE.Material,
-  metalMat: THREE.Material,
-  warmFabricMat: THREE.Material,
-  sageFabricMat: THREE.Material,
-  creamMat: THREE.Material,
-): {
-  tableGroup: THREE.Group;
-  tableCollider: { minX: number; maxX: number; minZ: number; maxZ: number };
-  chairCollider: { minX: number; maxX: number; minZ: number; maxZ: number } | null;
-} {
-  const g = new THREE.Group();
-
-  // Table
-  const tableR = spot.style === 'bistro' ? 0.52 : spot.style === 'lounge' ? 0.46 : 0.62;
-  const top =
-    spot.style === 'booth'
-      ? new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.08, 0.78), slatWoodMat)
-      : new THREE.Mesh(new THREE.CylinderGeometry(tableR, tableR, 0.08, 16), spot.style === 'bar' ? darkWoodMat : slatWoodMat);
-  top.position.set(spot.tableX, spot.tableY, spot.tableZ);
-  top.castShadow = true;
-  top.receiveShadow = true;
-  g.add(top);
-
-  const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, spot.tableY, 10), metalMat);
-  leg.position.set(spot.tableX, spot.tableY / 2, spot.tableZ);
-  leg.castShadow = true;
-  const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.06, 12), metalMat);
-  foot.position.set(spot.tableX, 0.03, spot.tableZ);
-  foot.castShadow = true;
-  foot.receiveShadow = true;
-  g.add(leg, foot);
-
-  // Chair / Booth / Armchair / Barstool
-  const chairMat = spot.style === 'lounge' ? sageFabricMat : spot.style === 'booth' ? warmFabricMat : darkWoodMat;
-  const chair = new THREE.Group();
-  chair.position.set(spot.x, 0, spot.z);
-  chair.rotation.y = spot.facingYaw;
-
-  if (spot.style === 'booth') {
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.42, 0.58), chairMat);
-    seat.position.set(0, 0.21, -0.05);
-    seat.castShadow = true;
-    seat.receiveShadow = true;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.92, 0.16), chairMat);
-    back.position.set(0, 0.56, -0.28);
-    back.castShadow = true;
-    back.receiveShadow = true;
-    const cushion = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.1, 0.48), creamMat);
-    cushion.position.set(0, 0.46, -0.03);
-    cushion.receiveShadow = true;
-    chair.add(seat, back, cushion);
-  } else if (spot.style === 'lounge') {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.38, 0.72), chairMat);
-    base.position.set(0, 0.24, 0);
-    base.castShadow = true;
-    base.receiveShadow = true;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.65, 0.18), chairMat);
-    back.position.set(0, 0.62, -0.28);
-    back.castShadow = true;
-    back.receiveShadow = true;
-    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.68), chairMat);
-    armL.position.set(-0.34, 0.52, 0);
-    armL.castShadow = true;
-    armL.receiveShadow = true;
-    const armR = armL.clone();
-    armR.position.x = 0.34;
-    chair.add(base, back, armL, armR);
-  } else if (spot.style === 'bar') {
-    const stoolTop = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.08, 12), warmFabricMat);
-    stoolTop.position.set(0, 0.64, 0);
-    stoolTop.castShadow = true;
-    stoolTop.receiveShadow = true;
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.64, 8), metalMat);
-    stem.position.set(0, 0.32, 0);
-    stem.castShadow = true;
-    chair.add(stoolTop, stem);
-  } else {
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.08, 0.48), chairMat);
-    seat.position.set(0, 0.46, 0);
-    seat.castShadow = true;
-    seat.receiveShadow = true;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.44, 0.07), chairMat);
-    back.position.set(0, 0.7, -0.22);
-    back.castShadow = true;
-    back.receiveShadow = true;
-    for (const lx of [-0.2, 0.2]) {
-      for (const lz of [-0.2, 0.2]) {
-        const cl = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.46, 6), metalMat);
-        cl.position.set(lx, 0.23, lz);
-        chair.add(cl);
-      }
-    }
-    chair.add(seat, back);
-  }
-
-  g.add(chair);
-
-  const halfX = spot.style === 'booth' ? 0.66 : tableR;
-  const halfZ = spot.style === 'booth' ? 0.4 : tableR;
-  return {
-    tableGroup: g,
-    tableCollider: {
-      minX: spot.tableX - halfX,
-      maxX: spot.tableX + halfX,
-      minZ: spot.tableZ - halfZ,
-      maxZ: spot.tableZ + halfZ,
-    },
-    chairCollider: null,
   };
 }
 
@@ -1239,60 +1088,5 @@ function createLockedDeskBlueprint(x: number, floorY: number, z: number): THREE.
   label.rotation.x = -Math.PI / 2;
   label.position.y = 0.035;
   g.add(pad, topEdge, botEdge, leftEdge, rightEdge, label);
-  return g;
-}
-
-function createTallPlant(
-  x: number,
-  y: number,
-  z: number,
-  potMat: THREE.Material,
-  leafMat: THREE.Material,
-): THREE.Group {
-  const g = new THREE.Group();
-  g.position.set(x, y, z);
-  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.56, 12), potMat);
-  pot.position.y = 0.28;
-  pot.castShadow = true;
-  pot.receiveShadow = true;
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.05, 0.07, 0.9, 8),
-    new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 }),
-  );
-  trunk.position.y = 0.85;
-  trunk.castShadow = true;
-  const foliageA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 0), leafMat);
-  foliageA.position.set(0, 1.4, 0);
-  foliageA.castShadow = true;
-  foliageA.receiveShadow = true;
-  const foliageB = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), leafMat);
-  foliageB.position.set(0.22, 1.72, 0.12);
-  foliageB.castShadow = true;
-  foliageB.receiveShadow = true;
-  g.add(pot, trunk, foliageA, foliageB);
-  return g;
-}
-
-function createPlanter(
-  x: number,
-  y: number,
-  z: number,
-  woodMat: THREE.Material,
-  leafMat: THREE.Material,
-): THREE.Group {
-  const g = new THREE.Group();
-  g.position.set(x, y, z);
-  const box = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.62, 0.68), woodMat);
-  box.position.y = 0.31;
-  box.castShadow = true;
-  box.receiveShadow = true;
-  const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), leafMat);
-  bush.position.set(-0.35, 0.78, 0);
-  bush.scale.set(1.2, 0.85, 0.8);
-  bush.castShadow = true;
-  bush.receiveShadow = true;
-  const bush2 = bush.clone();
-  bush2.position.x = 0.35;
-  g.add(box, bush, bush2);
   return g;
 }

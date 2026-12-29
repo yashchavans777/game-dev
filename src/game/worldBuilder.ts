@@ -15,13 +15,16 @@ import {
   createDeliverySpotTexture,
   createGoldenGlowTexture,
   createMenuBoardTexture,
-  createOfficeFloorTexture,
   createPcScreenTexture,
   createRestockZoneTexture,
   createStorefrontSignTexture,
-  createWoodFloorTexture,
   createWoodSlatLabelTexture,
 } from './signage.ts';
+import {
+  applyWorldScaleUVs,
+  createCafeMaterialLibrary,
+  disposeProceduralMaterials,
+} from './proceduralMaterials.ts';
 import type {
   AssemblyBoardState,
   CookingSlot,
@@ -63,34 +66,21 @@ export function buildCafeWorld(
   const root = new THREE.Group();
   collision.clear();
 
-  // Shared PBR materials
-  const woodFloorTex = createWoodFloorTexture();
-  const officeFloorTex = createOfficeFloorTexture();
-
-  const floor1Mat = new THREE.MeshStandardMaterial({ map: woodFloorTex, roughness: 0.42, metalness: 0.04 });
-  const floor2Mat = new THREE.MeshStandardMaterial({ map: officeFloorTex, roughness: 0.82, metalness: 0.02 });
-  const plasterMat = new THREE.MeshStandardMaterial({ color: 0xf1e8dc, roughness: 0.9, metalness: 0 });
+  // Shared PBR materials (procedural, cached)
+  const lib = createCafeMaterialLibrary();
+  const floor1Mat = lib.woodFloor;
+  const floor2Mat = lib.officeFloor;
+  const plasterMat = lib.wallPlaster;
   const accentWallMat = new THREE.MeshStandardMaterial({ color: 0x2f241d, roughness: 0.82 });
-  const slatWoodMat = new THREE.MeshStandardMaterial({ color: 0x8f5b34, roughness: 0.68, metalness: 0 });
-  const darkWoodMat = new THREE.MeshStandardMaterial({ color: 0x4b2e1b, roughness: 0.66, metalness: 0 });
-  const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf8f6f2, roughness: 0.28, metalness: 0.04 });
-  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.34, metalness: 0.78 });
-  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xdbe4ee, roughness: 0.26, metalness: 0.92 });
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xe6f2ff,
-    transparent: true,
-    opacity: 0.22,
-    roughness: 0.06,
-    metalness: 0.08,
-    ior: 1.5,
-    reflectivity: 0.85,
-    clearcoat: 0.4,
-    clearcoatRoughness: 0.08,
-    side: THREE.DoubleSide,
-  });
-  const warmFabricMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.9 });
-  const sageFabricMat = new THREE.MeshStandardMaterial({ color: 0x3f6f5e, roughness: 0.9 });
-  const cushionCreamMat = new THREE.MeshStandardMaterial({ color: 0xe7dfd3, roughness: 0.88 });
+  const slatWoodMat = lib.woodCounter;
+  const darkWoodMat = lib.woodTable;
+  const marbleMat = lib.counterTop;
+  const darkMetalMat = lib.darkMetal;
+  const chromeMat = lib.brushedSteel;
+  const glassMat = lib.windowGlass;
+  const warmFabricMat = lib.fabricChair(0xb45309);
+  const sageFabricMat = lib.fabricChair(0x3f6f5e);
+  const cushionCreamMat = lib.fabricChair(0xe7dfd3);
   const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f7d4d, roughness: 0.72 });
   const potMat = new THREE.MeshStandardMaterial({ color: 0xc26e45, roughness: 0.82 });
   const lampGlowMat = new THREE.MeshStandardMaterial({
@@ -570,7 +560,7 @@ export function buildCafeWorld(
   // ---- Floor 2: Manager's Executive Desk & Interactive Office PC ----
   const rug = new THREE.Mesh(
     new THREE.BoxGeometry(5.0, 0.03, 3.6),
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.96 }),
+    lib.fabricChair(0x1e293b),
   );
   rug.position.set(6.1, f2Y + 0.015, -5.2);
   rug.receiveShadow = true;
@@ -835,6 +825,8 @@ export function buildCafeWorld(
   beaconGroup.visible = false;
   root.add(beaconGroup);
 
+  applyWorldScaleUVs(root);
+
   let lastDeliveryHash = 0;
   let restockHighlighted = false;
 
@@ -1000,6 +992,7 @@ export function buildCafeWorld(
       for (const tex of textures) tex.dispose();
       for (const mat of materials) mat.dispose();
       for (const geom of geometries) geom.dispose();
+      disposeProceduralMaterials();
     },
   };
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { KITCHEN_SLOT_COORDS, ZONES } from './constants.ts';
 import type { CollisionSystem } from './collision.ts';
 import { createWoodSlatLabelTexture } from './signage.ts';
+import { createCafeMaterialLibrary } from './proceduralMaterials.ts';
 import type {
   AssemblyBoardState,
   CookingSlot,
@@ -65,11 +66,9 @@ export function buildKitchenStations(
     emissiveIntensity: 0.45,
     roughness: 0.16,
   });
-  const griddleMat = new THREE.MeshStandardMaterial({
-    color: 0x26292e,
-    roughness: 0.36,
-    metalness: 0.72,
-  });
+  const lib = createCafeMaterialLibrary();
+  const griddleMat = lib.darkMetal;
+
   const wireMat = new THREE.MeshStandardMaterial({
     color: 0xd1d5db,
     roughness: 0.28,
@@ -134,8 +133,9 @@ export function buildKitchenStations(
   const binGroup = new THREE.Group();
   const binBody = new THREE.Mesh(
     new THREE.BoxGeometry(0.68, 0.92, 0.68),
-    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.55 }),
-  );
+     lib.darkMetal,
+    
+    );
   binBody.position.set(-4.45, 0.46, -8.28);
   binBody.castShadow = true;
   binBody.receiveShadow = true;
@@ -222,7 +222,7 @@ export function buildKitchenStations(
 
   const board = new THREE.Mesh(
     new THREE.BoxGeometry(1.06, 0.04, 0.68),
-    new THREE.MeshStandardMaterial({ color: 0xb07c4a, roughness: 0.75 }),
+     lib.woodCounter,
   );
   board.position.set(2.4, 1.07, -8.25);
   root.add(board);

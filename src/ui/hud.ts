@@ -70,6 +70,9 @@ export interface HudSnapshot {
   orders: HudOrderTicket[];
   prompt: HudPrompt | null;
   toast: HudToast | null;
+  speedBoostRemainingSec: number;
+  speedBoostCooldownRemainingSec: number;
+  cashBonusCooldownRemainingSec: number;
 }
 
 export interface HudCarriedItem {
@@ -88,6 +91,9 @@ export interface HudCallbacks {
   onMoveVector?: (x: number, y: number) => void;
   onSprintChange?: (sprinting: boolean) => void;
   onOpenProfile?: () => void;
+  /** Step 17: rewarded ad triggers from compact HUD controls. */
+  onClaimCashBonus?: () => void;
+  onClaimSpeedBoost?: () => void;
 }
 
 export type CafeHudCallbacks = HudCallbacks;
@@ -120,7 +126,8 @@ const SVG_ICONS: Record<
   | 'warn'
   | 'flame'
   | 'soundOn'
-  | 'soundOff',
+  | 'soundOff'
+  | 'bolt',
   string
 > = {
   calendar: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3.5" fill="#FFFDF7" stroke="#0B1324" stroke-width="2.2"/><path d="M3 9.5h18" stroke="#0B1324" stroke-width="2.2"/><path d="M3.5 8.5A3 3 0 016.5 5.5h11a3 3 0 013 3v1h-17v-1z" fill="#EF4444"/><path d="M8 3v4M16 3v4" stroke="#0B1324" stroke-width="2.4" stroke-linecap="round"/><rect x="7" y="13" width="4" height="3.5" rx="0.9" fill="#3B82F6"/><rect x="13" y="13" width="4" height="3.5" rx="0.9" fill="#93C5FD"/></svg>`,
@@ -138,6 +145,7 @@ const SVG_ICONS: Record<
   flame: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12.6 2.6c.4 3.1-1.9 4.7-1.6 7.3.8-1 1.9-1.7 2.8-2.6 2.5 2 4.3 4.8 4.3 7.7a6.1 6.1 0 11-12.2 0c0-2.7 1.3-5.2 3.5-7.4-.1 1.4.4 2.5 1.1 3.1-.5-2.8.5-5.6 2.1-8.1z" fill="#FEF08A" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M12.1 14.3c1.6 1 2.4 2.4 1.6 3.9-.8 1.2-2.9 1.2-3.7 0-.8-1.3.2-2.9 2.1-3.9z" fill="#F97316"/></svg>`,
   soundOn: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h4l5-4v13l-5-4H4a1 1 0 01-1-1v-3a1 1 0 011-1z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M16.5 8.5a5 5 0 010 7M19.2 6a8.5 8.5 0 010 12" stroke="#FFFDF7" stroke-width="2.2" stroke-linecap="round"/></svg>`,
   soundOff: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h4l5-4v13l-5-4H4a1 1 0 01-1-1v-3a1 1 0 011-1z" fill="#FFFDF7" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5" stroke="#FEF08A" stroke-width="2.4" stroke-linecap="round"/></svg>`,
+  bolt: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13.4 2.2L5.2 13.1h5.3L9.2 21.8l9.6-12.4h-5.7l.3-7.2z" fill="#FDE047" stroke="#0B1324" stroke-width="2.1" stroke-linejoin="round"/></svg>`,
   coffee: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 10h11v5a4 4 0 01-4 4H9a4 4 0 01-4-4v-5z" fill="#D97706" stroke="#0B1324" stroke-width="2"/><path d="M16 11.5h2a2.5 2.5 0 010 5h-2" stroke="#0B1324" stroke-width="2"/></svg>`,
   burger: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 11a8 8 0 0116 0H4z" fill="#F59E0B" stroke="#0B1324" stroke-width="2"/><rect x="3" y="12.5" width="18" height="3" rx="1.5" fill="#4ADE80" stroke="#0B1324" stroke-width="1.6"/><rect x="4" y="16" width="16" height="3.5" rx="1.7" fill="#D97706" stroke="#0B1324" stroke-width="1.8"/></svg>`,
   fries: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7.5 11L7 5.5M10.5 11V4.5M13.5 11V5.2M16.5 11L17 6" stroke="#FACC15" stroke-width="2.6" stroke-linecap="round"/><path d="M5.5 10.5h13l-1.6 9.5H7.1l-1.6-9.5z" fill="#EF4444" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
@@ -168,6 +176,13 @@ function getCarriedItemIcon(item: HudCarriedItem): string {
     return CARRIED_ICONS.burger_tray;
   }
   return CARRIED_ICONS[item.kind];
+}
+
+function formatRewardTimer(totalSeconds: number): string {
+  const sec = Math.max(0, Math.ceil(totalSeconds));
+  const minutes = Math.floor(sec / 60);
+  const remainder = sec % 60;
+  return `${minutes}:${String(remainder).padStart(2, '0')}`;
 }
 
 function escapeHtml(value: string): string {
@@ -249,11 +264,18 @@ export class CafeHud {
   private lastComboKey = '';
   private lastComboCount = -1;
   private lastComboRatioStep = -1;
+  private lastBoostKey = '';
+  private lastCashBonusKey = '';
 
   private readonly brandNameEl: HTMLElement;
   private readonly floorChipEl: HTMLElement;
   private readonly cashPillEl: HTMLElement;
   private readonly cashEl: HTMLElement;
+  private readonly cashPlusBtn: HTMLButtonElement;
+  private readonly boostBtn: HTMLButtonElement;
+  private readonly boostLabelEl: HTMLElement;
+  private readonly boostPillEl: HTMLElement;
+  private readonly boostPillTimeEl: HTMLElement;
   private readonly audioBtn: HTMLButtonElement;
   private readonly scheduleEl: HTMLElement;
   private readonly dayEl: HTMLElement;
@@ -327,8 +349,13 @@ export class CafeHud {
             <div class="pill-badge pill-cash" data-hud="cash" data-role="cash-pill">
               <span class="pill-icon pill-icon-cash">${SVG_ICONS.cash}</span>
               <span class="pill-cash-val" data-role="cash" data-r="cash">$0</span>
-              <button type="button" class="cash-plus" disabled aria-label="Cash boost coming soon" title="Cash boost coming soon">+</button>
+              <button type="button" class="cash-plus" data-act="cash-boost" data-role="cash-boost-btn" aria-label="Watch ad for instant cash bonus" title="Watch Ad: Instant +$100 cash bonus">+</button>
             </div>
+
+            <button type="button" class="hud-boost-btn" data-act="boost" data-role="boost-btn" aria-label="Watch ad for +50% Speed and Instant Cook boost" title="Watch Ad: +50% Speed &amp; Instant Cook for 2 min">
+              <span class="boost-ico" aria-hidden="true">${SVG_ICONS.bolt}</span>
+              <span class="boost-label" data-r="boost-label">+50%</span>
+            </button>
 
             <button type="button" class="hud-audio-btn" data-act="mute" aria-label="Mute sound" aria-pressed="false" title="Mute sound">
               <span class="audio-ico" data-r="audio-ico">${SVG_ICONS.soundOn}</span>
@@ -362,6 +389,10 @@ export class CafeHud {
               Profit <strong data-r="mult">1.00x</strong>
             </span>
             <span class="mini-pill mini-held" data-r="held" hidden></span>
+            <span class="mini-pill mini-boost" data-role="boost-pill" hidden>
+              <span class="mini-ico">${SVG_ICONS.bolt}</span>
+              <span>Boost <strong data-r="boost-pill-time">2:00</strong></span>
+            </span>
           </div>
           <div class="hud-row-sub">
             <span class="mini-pill mini-delivery" data-r="delivery" hidden>
@@ -493,6 +524,11 @@ export class CafeHud {
     this.floorChipEl = q('[data-r="floor"]');
     this.cashPillEl = q('[data-role="cash-pill"]');
     this.cashEl = q('[data-r="cash"]');
+    this.cashPlusBtn = q<HTMLButtonElement>('[data-role="cash-boost-btn"]');
+    this.boostBtn = q<HTMLButtonElement>('[data-role="boost-btn"]');
+    this.boostLabelEl = q('[data-r="boost-label"]');
+    this.boostPillEl = q('[data-role="boost-pill"]');
+    this.boostPillTimeEl = q('[data-r="boost-pill-time"]');
     this.audioBtn = q<HTMLButtonElement>('[data-act="mute"]');
     this.scheduleEl = q('[data-role="status-widget"]');
     this.dayEl = q('[data-r="day"]');
@@ -540,6 +576,17 @@ export class CafeHud {
     this.profileStatusTextEl = q('[data-r="profile-status-text"]');
     this.profileDotEl = q('[data-r="profile-dot"]');
     this.profileActionEl = q('[data-r="profile-action"]');
+
+    this.cashPlusBtn.addEventListener('click', () => {
+      if (this.cashPlusBtn.disabled) return;
+      soundManager.playClick();
+      callbacks.onClaimCashBonus?.();
+    });
+    this.boostBtn.addEventListener('click', () => {
+      if (this.boostBtn.disabled) return;
+      soundManager.playClick();
+      callbacks.onClaimSpeedBoost?.();
+    });
 
     this.syncAudioButton();
     this.audioBtn.addEventListener('click', () => {
@@ -713,6 +760,9 @@ export class CafeHud {
       snapshot.comboCount,
       snapshot.comboMultiplier,
       snapshot.comboLabel,
+      Math.ceil(snapshot.speedBoostRemainingSec),
+      Math.ceil(snapshot.speedBoostCooldownRemainingSec),
+      Math.ceil(snapshot.cashBonusCooldownRemainingSec),
       snapshot.trayLevel,
       snapshot.maxCarryCapacity,
       snapshot.carriedItems
@@ -844,10 +894,73 @@ export class CafeHud {
             tone: snapshot.toast.tone,
           }
         : null,
+      speedBoostRemainingSec: snapshot.speedBoostRemainingSec,
+      speedBoostCooldownRemainingSec: snapshot.speedBoostCooldownRemainingSec,
+      cashBonusCooldownRemainingSec: snapshot.cashBonusCooldownRemainingSec,
     };
   }
 
+  private syncRewardControls(snap: HudSnapshot): void {
+    const boostRemaining = Math.max(0, snap.speedBoostRemainingSec);
+    const boostActive = boostRemaining > 0.05;
+    const boostCooldown = Math.max(0, snap.speedBoostCooldownRemainingSec);
+    const boostKey = `${boostActive ? 1 : 0}:${Math.ceil(boostRemaining)}:${Math.ceil(boostCooldown)}`;
+    if (boostKey !== this.lastBoostKey) {
+      this.lastBoostKey = boostKey;
+      this.boostBtn.classList.toggle('is-active', boostActive);
+      this.boostBtn.classList.toggle('is-cooldown', !boostActive && boostCooldown > 0);
+      this.boostPillEl.hidden = !boostActive;
+      if (boostActive) {
+        const timer = formatRewardTimer(boostRemaining);
+        this.boostBtn.disabled = true;
+        this.boostLabelEl.textContent = timer;
+        this.boostPillTimeEl.textContent = timer;
+        const title = `Speed & Instant Cook Boost active — ${timer} remaining`;
+        this.boostBtn.title = title;
+        this.boostBtn.setAttribute('aria-label', title);
+        this.boostBtn.setAttribute('aria-pressed', 'true');
+      } else if (boostCooldown > 0) {
+        const timer = formatRewardTimer(boostCooldown);
+        this.boostBtn.disabled = true;
+        this.boostLabelEl.textContent = timer;
+        this.boostBtn.title = `Next boost available in ${timer} (watch a short ad)`;
+        this.boostBtn.setAttribute('aria-label', `Speed boost cooling down, ${timer} remaining`);
+        this.boostBtn.setAttribute('aria-pressed', 'false');
+      } else {
+        this.boostBtn.disabled = false;
+        this.boostLabelEl.textContent = '+50%';
+        this.boostBtn.title = 'Watch Ad: +50% Speed & Instant Cook for 2 min';
+        this.boostBtn.setAttribute('aria-label', 'Watch ad for +50% Speed and Instant Cook boost');
+        this.boostBtn.setAttribute('aria-pressed', 'false');
+      }
+    }
+
+    const cashCooldown = Math.max(0, snap.cashBonusCooldownRemainingSec);
+    const cashKey = String(Math.ceil(cashCooldown));
+    if (cashKey !== this.lastCashBonusKey) {
+      this.lastCashBonusKey = cashKey;
+      if (cashCooldown > 0) {
+        const timer = formatRewardTimer(cashCooldown);
+        this.cashPlusBtn.disabled = true;
+        this.cashPlusBtn.classList.add('is-cooldown');
+        this.cashPlusBtn.dataset.cooldown = timer;
+        this.cashPlusBtn.textContent = timer;
+        this.cashPlusBtn.title = `Cash bonus ready in ${timer}`;
+        this.cashPlusBtn.setAttribute('aria-label', `Instant cash bonus cooling down, ${timer} remaining`);
+      } else {
+        this.cashPlusBtn.disabled = false;
+        this.cashPlusBtn.classList.remove('is-cooldown');
+        delete this.cashPlusBtn.dataset.cooldown;
+        this.cashPlusBtn.textContent = '+';
+        this.cashPlusBtn.title = 'Watch Ad: Instant +$100 cash bonus';
+        this.cashPlusBtn.setAttribute('aria-label', 'Watch ad for instant cash bonus');
+      }
+    }
+  }
+
   render(snap: HudSnapshot): void {
+    this.syncRewardControls(snap);
+
     if (snap.cafeName !== this.lastBrand) {
       this.lastBrand = snap.cafeName;
       this.brandNameEl.textContent = snap.cafeName;

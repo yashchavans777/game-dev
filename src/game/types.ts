@@ -345,6 +345,10 @@ export interface DaySummary {
   level: number;
   xp: number;
   xpToNext: number;
+  /** Step 17: rewarded 2x profit bonus claimed for this day summary. */
+  profitDoubled?: boolean;
+  /** Step 17: extra profit granted on top of netProfit when doubled. */
+  profitBonus?: number;
 }
 
 export interface PersistedCafeData {
@@ -382,6 +386,12 @@ export interface PersistedCafeData {
   unlockedDesks: number;
   officeWorkers: Array<{ deskIndex: number; tier: OfficeWorkerTier }>;
   questState?: PersistedQuestData;
+  /** Step 17: rewarded boost/cooldown state, sanitized on load. */
+  speedBoostTimer?: number;
+  dayProfitDoubled?: boolean;
+  speedBoostCooldownUntil?: number;
+  cashBonusCooldownUntil?: number;
+  emergencyRestockCooldownUntil?: number;
 }
 
 export type ProfileProvider = 'guest' | 'google';
@@ -467,6 +477,10 @@ export interface CafeHudSnapshot {
   comboLabel: string;
   comboTimerRatio: number;
   bestStreak: number;
+  /** Step 17: rewarded ad timers/cooldowns for HUD triggers. */
+  speedBoostRemainingSec: number;
+  speedBoostCooldownRemainingSec: number;
+  cashBonusCooldownRemainingSec: number;
 }
 
 export interface OfficePcTabData {
@@ -487,6 +501,11 @@ export interface OfficePcTabData {
   trayUpgrade: ServingTrayUpgradeInfo;
   inboundInventory: Record<InventoryKey, number>;
   bestStreak: number;
+  /** Step 17: free emergency restock box eligibility (low stock + delivery cap + cooldown). */
+  lowStockKeys: InventoryKey[];
+  emergencyRestockKey: InventoryKey | null;
+  emergencyRestockCooldownRemainingSec: number;
+  deliveryCapacityLeft: number;
 }
 
 export interface BusinessInsight {

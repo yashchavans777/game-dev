@@ -16,6 +16,12 @@ import {
   OFFICE_DESK_SPOTS,
   OFFICE_WORKER_CATALOG,
   REGISTER_SPOT,
+  REWARD_BOOST_COOLDOWN_AFTER_SEC,
+  REWARD_BOOST_DURATION_SEC,
+  REWARD_BOOST_MULTIPLIER,
+  REWARD_CASH_BONUS_AMOUNT,
+  REWARD_CASH_BONUS_COOLDOWN_SEC,
+  REWARD_RESTOCK_COOLDOWN_SEC,
   SEAT_SPOTS,
   SERVING_TRAY_CAPACITIES,
   SERVING_TRAY_MAX_LEVEL,
@@ -448,6 +454,12 @@ export class CafeStore {
   public assemblyBoard: AssemblyBoardState = emptyAssemblyBoard();
   public espressoDisplay: EspressoDisplayState = { phase: 'idle', progress: 0 };
   public daySummary: DaySummary | null = null;
+  // Step 17: rewarded placement state (sanitized on load/reset; cooldowns use epoch ms).
+  public speedBoostTimer = 0;
+  public dayProfitDoubled = false;
+  private speedBoostCooldownUntil = 0;
+  private cashBonusCooldownUntil = 0;
+  private emergencyRestockCooldownUntil = 0;
   private ratingPenalty = 0;
   private prepRackCursor = 0;
   private dayStats = {
@@ -651,6 +663,11 @@ export class CafeStore {
     this.espressoDisplay = { phase: 'idle', progress: 0 };
     this.warningTickTimer = 0;
     this.daySummary = null;
+    this.speedBoostTimer = 0;
+    this.dayProfitDoubled = false;
+    this.speedBoostCooldownUntil = 0;
+    this.cashBonusCooldownUntil = 0;
+    this.emergencyRestockCooldownUntil = 0;
     this.ratingPenalty = 0;
     this.resetDayStats();
     this.officeWorkers = [];
@@ -1259,6 +1276,195 @@ export class CafeStore {
       'buns',
     ];
     return keys.filter((k) => this.inventory[k] <= INVENTORY_CATALOG[k].lowThreshold);
+  }
+
+  // ---- Step 17: Rewarded ad placements (stores apply rewards only after ad success) ----
+
+  private secondsUntil(timestamp: number): number {
+    return Math.max(0, (timestamp - Date.now()) / 1000);
+  }
+
+  private sanitizeCooldownUntil(value: unknown, now: number, maxHorizonMs: number): number {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric) || numeric <= 0) return 0;
+    if (numeric <= now) return numeric;
+    return Math.min(numeric, now + maxHorizonMs);
+  }
+
+  public isSpeedBoostActive(): boolean {
+    return this.speedBoostTimer > 0;
+  }
+
+  public getSpeedBoostMultiplier(): number {
+    return this.speedBoostTimer > 0 ? REWARD_BOOST_MULTIPLIER : 1;
+  }
+
+  public getSpeedBoostRemainingSec(): number {
+    return Math.max(0, this.speedBoostTimer);
+  }
+
+  public getSpeedBoostCooldownRemainingSec(): number {
+    return this.secondsUntil(this.speedBoostCooldownUntil);
+  }
+
+  public getCashBonusCooldownRemainingSec(): number {
+    return this.secondsUntil(this.cashBonusCooldownUntil);
+  }
+
+  public getEmergencyRestockCooldownRemainingSec(): number {
+    return this.secondsUntil(this.emergencyRestockCooldownUntil);
+  }
+
+  public getDeliveryCapacityLeft(): number {
+    const liveBoxes = this.deliveryBoxes.length + (this.heldBox ? 1 : 0);
+    return Math.max(0, DELIVERY_CONFIG.maxBoxes - liveBoxes);
+  }
+
+  private getEmergencyRestockKey(): InventoryKey | null {
+    const low = this.getLowStockKeys();
+    if (low.length === 0) return null;
+    let best: InventoryKey | null = null;
+    let bestRatio = Number.POSITIVE_INFINITY;
+    for (const key of low) {
+      const max = INVENTORY_CATALOG[key].maxCount;
+      const ratio = max > 0 ? this.inventory[key] / max : 0;
+      if (ratio < bestRatio) {
+        bestRatio = ratio;
+        best = key;
+      }
+    }
+    return best;
+  }
+
+  public canClaimCashBonus(): boolean {
+    return (
+      this.phase === 'playing' &&
+      this.daySummary === null &&
+      this.getCashBonusCooldownRemainingSec() <= 0
+    );
+  }
+
+  public canClaimSpeedBoost(): boolean {
+    return (
+      this.phase === 'playing' &&
+      this.daySummary === null &&
+      !this.isSpeedBoostActive() &&
+      this.getSpeedBoostCooldownRemainingSec() <= 0
+    );
+  }
+
+  public canClaimEmergencyRestock(): boolean {
+    return (
+      this.phase === 'playing' &&
+      this.daySummary === null &&
+      this.getLowStockKeys().length > 0 &&
+      this.getDeliveryCapacityLeft() > 0 &&
+      this.getEmergencyRestockCooldownRemainingSec() <= 0
+    );
+  }
+
+  /** Instant Cash Bonus: adds bonus cash without touching sales/revenue stats. */
+  public grantCashBonus(): boolean {
+    if (!this.canClaimCashBonus()) return false;
+    this.cash += REWARD_CASH_BONUS_AMOUNT;
+    this.cashBonusCooldownUntil = Date.now() + REWARD_CASH_BONUS_COOLDOWN_SEC * 1000;
+    soundManager.playCash();
+    this.emitFeedback({
+      text: `+$${REWARD_CASH_BONUS_AMOUNT} BONUS!`,
+      tone: 'cash',
+      target: { kind: 'player' },
+    });
+    this.pushToast(`Reward unlocked: +$${REWARD_CASH_BONUS_AMOUNT} instant cash bonus!`, 'success');
+    this.save();
+    this.notify();
+    return true;
+  }
+
+  /** +50% Speed & Instant Cook Boost for 2 minutes (player, kitchen & brew pacing). */
+  public activateSpeedBoost(): boolean {
+    if (!this.canClaimSpeedBoost()) return false;
+    const now = Date.now();
+    this.speedBoostTimer = REWARD_BOOST_DURATION_SEC;
+    this.speedBoostCooldownUntil =
+      now + (REWARD_BOOST_DURATION_SEC + REWARD_BOOST_COOLDOWN_AFTER_SEC) * 1000;
+    soundManager.playLevelUp();
+    this.emitFeedback({
+      text: '+50% BOOST!',
+      tone: 'perfect',
+      target: { kind: 'player' },
+    });
+    this.pushToast(
+      'Reward unlocked: +50% Speed & Instant Cook for 2:00!',
+      'success',
+    );
+    this.save();
+    this.notify();
+    return true;
+  }
+
+  /** 2x End-of-Day Profit: one-time bonus equal to the day's net profit. */
+  public claimDayProfitDouble(): boolean {
+    const summary = this.daySummary;
+    if (
+      this.phase !== 'playing' ||
+      !summary ||
+      this.dayProfitDoubled ||
+      summary.profitDoubled ||
+      summary.netProfit <= 0
+    ) {
+      return false;
+    }
+    const bonus = Math.max(0, Math.round(summary.netProfit));
+    this.dayProfitDoubled = true;
+    summary.profitDoubled = true;
+    summary.profitBonus = bonus;
+    // Bonus cash is kept out of dayStats.revenue/totalRevenue so it can never
+    // be double-counted in the summary, next day's profit, or quest revenue.
+    this.cash += bonus;
+    soundManager.playCash();
+    this.emitFeedback({
+      text: `2x PROFIT +$${bonus}`,
+      tone: 'cash',
+      target: { kind: 'screen', yRatio: 0.36 },
+    });
+    this.pushToast(`2x Day Profit claimed! +$${bonus} bonus added to cash.`, 'success');
+    this.save();
+    void this.profiles.syncNow(false);
+    this.notify();
+    return true;
+  }
+
+  /** Free Emergency Restock Box: delivers a pack of the most depleted low-stock item. */
+  public grantEmergencyRestockBox(): boolean {
+    if (this.phase !== 'playing' || this.daySummary !== null) return false;
+    const key = this.getEmergencyRestockKey();
+    if (!key) {
+      this.pushToast('Stock levels look healthy — no emergency box needed.', 'info');
+      return false;
+    }
+    if (this.getDeliveryCapacityLeft() <= 0) {
+      this.pushToast('Delivery Spot full — unpack boxes first!', 'warn');
+      return false;
+    }
+    if (this.getEmergencyRestockCooldownRemainingSec() > 0) return false;
+    const def = INVENTORY_CATALOG[key];
+    const box: DeliveryBox = {
+      id: `box-${this.nextDeliveryBoxId++}`,
+      inventoryKey: key,
+      label: INVENTORY_SHORT_LABELS[key],
+      quantity: def.packSize,
+      slotIndex: this.allocateDeliveryBoxSlot(),
+    };
+    this.deliveryBoxes.push(box);
+    this.emergencyRestockCooldownUntil = Date.now() + REWARD_RESTOCK_COOLDOWN_SEC * 1000;
+    soundManager.playDeliveryChime();
+    this.pushToast(
+      `Free emergency restock! ${box.label} ×${box.quantity} waiting at the Delivery Spot.`,
+      'success',
+    );
+    this.save();
+    this.notify();
+    return true;
   }
 
   public startNewOrContinue(cafeName: string, gender: CharacterGender, resetProgress = false): void {
@@ -2386,6 +2592,7 @@ export class CafeStore {
     }
     this.questDaysCompleted += 1;
     this.checkQuestProgress();
+    this.dayProfitDoubled = false;
     this.daySummary = {
       dayNumber: this.dayNumber,
       ordersServed: this.dayStats.ordersServed,
@@ -2408,6 +2615,7 @@ export class CafeStore {
 
   public startNextDay(): void {
     this.daySummary = null;
+    this.dayProfitDoubled = false;
     this.dayNumber += 1;
     this.clockMinutes = DAY_OPEN_MINUTES;
     this.resetDayStats();
@@ -2427,7 +2635,10 @@ export class CafeStore {
     this.notify();
   }
 
-  private updateCookingSlots(dt: number): void {
+  private updateCookingSlots(dt: number, boostMultiplier: number): void {
+    // Step 17: boost speeds active cooking/grill progress by +50%, while the
+    // post-cook burn grace timer stays on real time so ready food isn't punished.
+    const cookDt = dt * boostMultiplier;
     for (const slot of this.cookingSlots) {
       if (slot.state === 'idle' || slot.state === 'burnt') {
         refreshSlotArcadeState(slot);
@@ -2438,7 +2649,7 @@ export class CafeStore {
       if (slot.station === 'grill') {
         if (!slot.isFlipped) {
           const prevSideA = slot.sideACook;
-          slot.sideACook = Math.min(130, slot.sideACook + GRILL_RATE_PER_SEC * dt);
+          slot.sideACook = Math.min(130, slot.sideACook + GRILL_RATE_PER_SEC * cookDt);
           slot.elapsed = Math.min(slot.duration, (slot.sideACook / 100) * (slot.duration * 0.55));
           slot.quality = computeGrillQuality(slot.sideACook, slot.sideBCook, false);
           if (prevSideA < 72 && slot.sideACook >= 72) {
@@ -2463,7 +2674,7 @@ export class CafeStore {
             slot.state = 'ready';
           }
         } else {
-          slot.sideBCook = Math.min(130, slot.sideBCook + GRILL_RATE_PER_SEC * dt);
+          slot.sideBCook = Math.min(130, slot.sideBCook + GRILL_RATE_PER_SEC * cookDt);
           slot.elapsed = Math.min(
             slot.duration,
             slot.duration * 0.5 + (slot.sideBCook / 100) * (slot.duration * 0.5),
@@ -2497,7 +2708,7 @@ export class CafeStore {
         }
       } else if (slot.state === 'cooking') {
         // Twin Fryer timer
-        slot.elapsed += dt;
+        slot.elapsed += cookDt;
         if (slot.elapsed >= slot.duration) {
           slot.elapsed = slot.duration;
           slot.state = 'ready';
@@ -2553,6 +2764,11 @@ export class CafeStore {
       return;
     }
 
+    const boostMultiplier = this.getSpeedBoostMultiplier();
+    if (this.speedBoostTimer > 0) {
+      this.speedBoostTimer = Math.max(0, this.speedBoostTimer - dt);
+    }
+
     this.brewingFlashTimer = Math.max(0, this.brewingFlashTimer - dt);
     if (this.comboCount > 0 && !this.comboPaused) {
       this.comboTimer = Math.max(0, this.comboTimer - dt);
@@ -2560,7 +2776,7 @@ export class CafeStore {
         this.breakCombo('expired', { kind: 'player' });
       }
     }
-    this.updateCookingSlots(dt);
+    this.updateCookingSlots(dt, boostMultiplier);
 
     // Dirty table penalty drifts cleanliness gently downward
     const dirtyCount = this.seats.filter((s) => s.isDirty).length;
@@ -2593,7 +2809,7 @@ export class CafeStore {
     }
 
     // Keep coffee machines progressing orders once started
-    const brewRate = 0.22 + (this.inventory.coffeeMachines - 1) * 0.14;
+    const brewRate = (0.22 + (this.inventory.coffeeMachines - 1) * 0.14) * boostMultiplier;
     for (const order of this.orders) {
       if (order.status === 'brewing') {
         order.brewProgress = Math.min(1, order.brewProgress + brewRate * dt);
@@ -3243,6 +3459,9 @@ export class CafeStore {
           ? clamp(this.comboTimer / this.comboMaxWindow, 0, 1)
           : 0,
       bestStreak: this.bestStreak,
+      speedBoostRemainingSec: this.getSpeedBoostRemainingSec(),
+      speedBoostCooldownRemainingSec: this.getSpeedBoostCooldownRemainingSec(),
+      cashBonusCooldownRemainingSec: this.getCashBonusCooldownRemainingSec(),
     };
   }
 
@@ -3265,6 +3484,10 @@ export class CafeStore {
       trayUpgrade: this.getTrayUpgradeInfo(),
       inboundInventory: this.getInboundInventoryCounts(),
       bestStreak: this.bestStreak,
+      lowStockKeys: this.getLowStockKeys(),
+      emergencyRestockKey: this.getEmergencyRestockKey(),
+      emergencyRestockCooldownRemainingSec: this.getEmergencyRestockCooldownRemainingSec(),
+      deliveryCapacityLeft: this.getDeliveryCapacityLeft(),
     };
   }
 
@@ -3315,6 +3538,11 @@ export class CafeStore {
         inventoryBought: this.questInventoryBought,
         daysCompleted: this.questDaysCompleted,
       },
+      speedBoostTimer: Number(this.speedBoostTimer.toFixed(2)),
+      dayProfitDoubled: this.dayProfitDoubled,
+      speedBoostCooldownUntil: Math.round(this.speedBoostCooldownUntil),
+      cashBonusCooldownUntil: Math.round(this.cashBonusCooldownUntil),
+      emergencyRestockCooldownUntil: Math.round(this.emergencyRestockCooldownUntil),
     };
     this.profiles.writeActiveSave(data);
   }
@@ -3659,5 +3887,30 @@ export class CafeStore {
       this.questInventoryBought = 0;
       this.questDaysCompleted = Math.max(0, this.dayNumber - 1);
     }
+
+    // Step 17: sanitize rewarded timers/cooldowns so corrupted saves can never
+    // grant permanent boosts or lock a placement forever. Day summaries are
+    // not persisted, so any stale day-profit claim flag is cleared on load.
+    const now = Date.now();
+    const rawBoostTimer = Number(data.speedBoostTimer);
+    this.speedBoostTimer = Number.isFinite(rawBoostTimer)
+      ? clamp(rawBoostTimer, 0, REWARD_BOOST_DURATION_SEC)
+      : 0;
+    this.dayProfitDoubled = false;
+    this.speedBoostCooldownUntil = this.sanitizeCooldownUntil(
+      data.speedBoostCooldownUntil,
+      now,
+      (REWARD_BOOST_DURATION_SEC + REWARD_BOOST_COOLDOWN_AFTER_SEC) * 1000,
+    );
+    this.cashBonusCooldownUntil = this.sanitizeCooldownUntil(
+      data.cashBonusCooldownUntil,
+      now,
+      REWARD_CASH_BONUS_COOLDOWN_SEC * 1000,
+    );
+    this.emergencyRestockCooldownUntil = this.sanitizeCooldownUntil(
+      data.emergencyRestockCooldownUntil,
+      now,
+      REWARD_RESTOCK_COOLDOWN_SEC * 1000,
+    );
   }
 }

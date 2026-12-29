@@ -121,6 +121,61 @@ function bootstrap(): void {
     },
   });
 
+  // Step 17: rewarded ad placements. Rewards are applied only when the ad
+  // provider reports success === true; store methods re-validate caps/cooldowns.
+  const handleCashBonus = async (): Promise<void> => {
+    if (monetization.isAdInProgress() || !store.canClaimCashBonus()) return;
+    const result = await monetization.showRewardedAd('cash_bonus');
+    if (result.success === true) {
+      store.grantCashBonus();
+    }
+  };
+
+  const handleSpeedBoost = async (): Promise<void> => {
+    if (monetization.isAdInProgress() || !store.canClaimSpeedBoost()) return;
+    const result = await monetization.showRewardedAd('speed_boost');
+    if (result.success === true) {
+      store.activateSpeedBoost();
+    }
+  };
+
+  const handleDoubleDayProfit = async (): Promise<void> => {
+    if (monetization.isAdInProgress()) return;
+    const summary = store.daySummary;
+    if (
+      !summary ||
+      store.dayProfitDoubled ||
+      summary.profitDoubled ||
+      summary.netProfit <= 0
+    ) {
+      return;
+    }
+    soundManager.playClick();
+    daySummaryOverlay?.setRewardPending(true);
+    try {
+      const result = await monetization.showRewardedAd('double_day_profit');
+      if (result.success === true) {
+        store.claimDayProfitDouble();
+      }
+    } finally {
+      daySummaryOverlay?.setRewardPending(false);
+    }
+  };
+
+  const handleEmergencyRestock = async (): Promise<void> => {
+    if (monetization.isAdInProgress() || !store.canClaimEmergencyRestock()) return;
+    soundManager.playClick();
+    pcModal?.setRewardPending(true);
+    try {
+      const result = await monetization.showRewardedAd('emergency_restock');
+      if (result.success === true) {
+        store.grantEmergencyRestockBox();
+      }
+    } finally {
+      pcModal?.setRewardPending(false);
+    }
+  };
+
   hud = new CafeHud(app, {
     onToggleCamera: () => {
       store.toggleCameraMode();
@@ -133,6 +188,12 @@ function bootstrap(): void {
       engine?.triggerInteract();
     },
     onOpenProfile: openProfileModal,
+    onClaimCashBonus: () => {
+      void handleCashBonus();
+    },
+    onClaimSpeedBoost: () => {
+      void handleSpeedBoost();
+    },
     onEndDay: () => {
       closeOfficePc();
       closeCashRegister();
@@ -141,10 +202,16 @@ function bootstrap(): void {
     },
   });
 
-  daySummaryOverlay = new DaySummaryOverlay(app, () => {
-    soundManager.playClick();
-    store.startNextDay();
-  });
+  daySummaryOverlay = new DaySummaryOverlay(
+    app,
+    () => {
+      soundManager.playClick();
+      store.startNextDay();
+    },
+    () => {
+      void handleDoubleDayProfit();
+    },
+  );
 
   pcModal = new OfficePcModal(app, {
     onClose: closeOfficePc,
@@ -175,6 +242,9 @@ function bootstrap(): void {
     onDismissOfficeWorker: (workerId) => {
       store.dismissOfficeWorker(workerId);
       refreshInsight();
+    },
+    onClaimEmergencyRestock: () => {
+      void handleEmergencyRestock();
     },
   });
 

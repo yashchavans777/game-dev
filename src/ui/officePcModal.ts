@@ -24,6 +24,8 @@ export interface OfficePcModalCallbacks {
   onUnlockDesk: () => void;
   onHireOfficeWorker: (tier: OfficeWorkerTier) => void;
   onDismissOfficeWorker: (workerId: string) => void;
+  /** Step 17: rewarded free emergency restock box when low stock is detected. */
+  onClaimEmergencyRestock?: () => void;
 }
 
 const INVENTORY_KEYS: readonly InventoryKey[] = [
@@ -104,6 +106,7 @@ export class OfficePcModal {
   private lastData: OfficePcTabData | null = null;
   private lastInsight: BusinessInsight | null = null;
   private lastBodyKey = '';
+  private rewardPending = false;
   private readonly callbacks: OfficePcModalCallbacks;
 
   constructor(parent: HTMLElement, callbacks: OfficePcModalCallbacks) {
@@ -260,6 +263,16 @@ export class OfficePcModal {
     this.lastBodyKey = '';
   }
 
+  public setRewardPending(pending: boolean): void {
+    if (this.rewardPending === pending) return;
+    this.rewardPending = pending;
+    this.lastBodyKey = '';
+    if (!this.backdrop.hidden && this.lastData) {
+      this.lastBodyKey = this.computeBodyKey(this.lastData);
+      this.renderBody(this.lastData);
+    }
+  }
+
   public setInsight(insight: BusinessInsight): void {
     this.lastInsight = insight;
     this.insightHeadEl.textContent = insight.headline;
@@ -276,10 +289,15 @@ export class OfficePcModal {
 
   private computeBodyKey(data: OfficePcTabData): string {
     if (this.activeTab === 'inventory') {
+      const emergencyKey = data.emergencyRestockKey ?? 'none';
+      const emergencyCooldown = Math.ceil(data.emergencyRestockCooldownRemainingSec ?? 0);
+      const lowStock = (data.lowStockKeys ?? []).join(',');
+      const pending = this.rewardPending ? 1 : 0;
+      const deliveryCap = data.deliveryCapacityLeft ?? 0;
       return `inv:${INVENTORY_KEYS.map(
         (k) =>
           `${data.inventory[k]}:${data.inboundInventory?.[k] ?? 0}:${data.cash >= INVENTORY_CATALOG[k].cost ? 1 : 0}`,
-      ).join('|')}`;
+      ).join('|')}|em:${emergencyKey}:${emergencyCooldown}:${lowStock}:${pending}:${deliveryCap}`;
     }
     if (this.activeTab === 'upgrades') {
       const t = data.trayUpgrade;
@@ -355,6 +373,8 @@ export class OfficePcModal {
     const id = btn.dataset.id ?? '';
     if (action === 'buy') {
       this.callbacks.onBuyInventory(id as InventoryKey);
+    } else if (action === 'emergency-restock') {
+      this.callbacks.onClaimEmergencyRestock?.();
     } else if (action === 'upgrade-tray') {
       this.callbacks.onUpgradeTray();
     } else if (action === 'hire-cafe') {
@@ -372,7 +392,49 @@ export class OfficePcModal {
 
   private renderBody(data: OfficePcTabData): void {
     if (this.activeTab === 'inventory') {
+      const lowStockKeys = data.lowStockKeys ?? [];
+      const emergencyKey = data.emergencyRestockKey ?? null;
+      const capacityLeft = Math.max(0, data.deliveryCapacityLeft ?? 0);
+      const cooldownSec = Math.ceil(Math.max(0, data.emergencyRestockCooldownRemainingSec ?? 0));
+      const showEmergency = lowStockKeys.length > 0;
+      const emergencyEligible =
+        showEmergency && emergencyKey !== null && capacityLeft > 0 && cooldownSec <= 0 && !this.rewardPending;
+      const emergencyLabel = this.rewardPending
+        ? 'Loading Ad…'
+        : capacityLeft <= 0
+          ? 'Delivery Spot Full'
+          : cooldownSec > 0
+            ? `Next Box ${Math.floor(cooldownSec / 60)}:${String(cooldownSec % 60).padStart(2, '0')}`
+            : 'Watch Ad · Free Box';
+      const emergencyDef = emergencyKey ? INVENTORY_CATALOG[emergencyKey] : null;
+      const emergencyCopy =
+        capacityLeft <= 0 && emergencyDef
+          ? `Delivery Spot is full — unpack a box to make room for a free ${emergencyDef.label} ×${emergencyDef.packSize} pack.`
+          : emergencyDef
+            ? `Free ${emergencyDef.label} ×${emergencyDef.packSize} box delivered to the Delivery Spot.`
+            : 'Restock soon — check Supplies below.';
+      const emergencyBanner = showEmergency
+        ? `
+          <div class="pc-emergency-banner ${emergencyEligible ? 'is-ready' : 'is-blocked'}" data-role="emergency-restock-banner">
+            <span class="pc-emergency-ico" aria-hidden="true">⚡</span>
+            <div class="pc-emergency-copy">
+              <span class="pc-emergency-kicker">Low Stock Alert · Sponsored Reward</span>
+              <strong>Free Emergency Restock Box</strong>
+              <small>${escapeHtml(emergencyCopy)}</small>
+            </div>
+            <button
+              type="button"
+              class="pc-action-btn pc-emergency-btn"
+              data-action="emergency-restock"
+              ${emergencyEligible ? '' : 'disabled'}
+            >
+              ${escapeHtml(emergencyLabel)}
+            </button>
+          </div>
+        `
+        : '';
       this.bodyEl.innerHTML = `
+        ${emergencyBanner}
         <div class="pc-grid is-supplies">
           ${INVENTORY_KEYS.map((key) => {
             const def = INVENTORY_CATALOG[key];

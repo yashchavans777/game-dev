@@ -12,8 +12,15 @@ export class DaySummaryOverlay {
   private readonly xpTextEl: HTMLElement;
   private readonly xpFillEl: HTMLElement;
   private readonly nextBtn: HTMLButtonElement;
+  private readonly doubleBtn: HTMLButtonElement;
+  private readonly doubleTitleEl: HTMLElement;
+  private readonly doubleSubEl: HTMLElement;
+  private readonly onDoubleProfit: () => void;
+  private lastSummary: DaySummary | null = null;
+  private rewardPending = false;
 
-  constructor(parent: HTMLElement, onStartNextDay: () => void) {
+  constructor(parent: HTMLElement, onStartNextDay: () => void, onDoubleProfit: () => void = () => {}) {
+    this.onDoubleProfit = onDoubleProfit;
     this.backdrop = document.createElement('div');
     this.backdrop.className = 'day-summary-backdrop';
     this.backdrop.hidden = true;
@@ -50,6 +57,14 @@ export class DaySummaryOverlay {
           <small data-role="rev-exp">Rev $0 · Exp $0</small>
         </div>
 
+        <button type="button" class="summary-double-btn" data-role="double-profit-btn">
+          <span class="summary-double-ico" aria-hidden="true">⚡</span>
+          <span class="summary-double-copy">
+            <strong data-role="double-profit-title">2x Profit — Watch Ad</strong>
+            <small data-role="double-profit-sub">Double today's net profit · once per day</small>
+          </span>
+        </button>
+
         <div class="summary-xp-box">
           <div class="summary-xp-top">
             <span data-role="xp-text">Lv. 1 · +0 XP today</span>
@@ -79,6 +94,61 @@ export class DaySummaryOverlay {
     if (!btn) throw new Error('Missing next-day-btn in DaySummaryOverlay');
     this.nextBtn = btn;
     this.nextBtn.addEventListener('click', onStartNextDay);
+
+    const doubleBtn = this.backdrop.querySelector<HTMLButtonElement>('[data-role="double-profit-btn"]');
+    if (!doubleBtn) throw new Error('Missing double-profit-btn in DaySummaryOverlay');
+    this.doubleBtn = doubleBtn;
+    this.doubleTitleEl = this.req('[data-role="double-profit-title"]');
+    this.doubleSubEl = this.req('[data-role="double-profit-sub"]');
+    this.doubleBtn.addEventListener('click', () => {
+      if (this.rewardPending || this.doubleBtn.disabled) return;
+      this.onDoubleProfit();
+    });
+  }
+
+  public setRewardPending(pending: boolean): void {
+    if (this.rewardPending === pending) return;
+    this.rewardPending = pending;
+    this.syncDoubleButton();
+  }
+
+  private syncDoubleButton(): void {
+    const summary = this.lastSummary;
+    if (!summary) {
+      this.doubleBtn.disabled = true;
+      return;
+    }
+    const claimed = Boolean(summary.profitDoubled);
+    const canDouble = summary.netProfit > 0;
+    this.doubleBtn.classList.toggle('is-claimed', claimed);
+    this.doubleBtn.classList.toggle('is-pending', this.rewardPending);
+    if (claimed) {
+      this.doubleBtn.disabled = true;
+      this.doubleTitleEl.textContent = '2x Profit Claimed ✓';
+      this.doubleSubEl.textContent =
+        (summary.profitBonus ?? 0) > 0
+          ? `+$${summary.profitBonus} bonus added to your cash`
+          : 'Reward already claimed for this day';
+      this.doubleBtn.setAttribute('aria-label', '2x day profit reward claimed');
+    } else if (!canDouble) {
+      this.doubleBtn.disabled = true;
+      this.doubleTitleEl.textContent = '2x Profit Unavailable';
+      this.doubleSubEl.textContent = 'No net profit to double today';
+      this.doubleBtn.setAttribute('aria-label', '2x day profit unavailable: no profit');
+    } else if (this.rewardPending) {
+      this.doubleBtn.disabled = true;
+      this.doubleTitleEl.textContent = 'Loading Reward Ad…';
+      this.doubleSubEl.textContent = `Double today's net profit for +$${Math.max(0, Math.round(summary.netProfit))}`;
+      this.doubleBtn.setAttribute('aria-label', 'Loading rewarded ad');
+    } else {
+      this.doubleBtn.disabled = false;
+      this.doubleTitleEl.textContent = `2x Profit — Watch Ad (+$${Math.max(0, Math.round(summary.netProfit))})`;
+      this.doubleSubEl.textContent = "Double today's net profit · once per day";
+      this.doubleBtn.setAttribute(
+        'aria-label',
+        `Watch ad to double today's profit for a $${Math.max(0, Math.round(summary.netProfit))} bonus`,
+      );
+    }
   }
 
   private req(selector: string): HTMLElement {
@@ -88,6 +158,7 @@ export class DaySummaryOverlay {
   }
 
   public update(summary: DaySummary | null): void {
+    this.lastSummary = summary;
     if (!summary) {
       this.backdrop.hidden = true;
       return;
@@ -105,6 +176,7 @@ export class DaySummaryOverlay {
     this.xpTextEl.textContent = `Lv. ${summary.level} (${summary.xp}/${summary.xpToNext} XP) · +${summary.xpEarned} XP today`;
     const pct = summary.xpToNext > 0 ? Math.min(100, Math.round((summary.xp / summary.xpToNext) * 100)) : 0;
     this.xpFillEl.style.width = `${pct}%`;
+    this.syncDoubleButton();
   }
 
   public destroy(): void {

@@ -194,6 +194,17 @@ export const COMBO_WINDOW_SECONDS = 28;
 export const COMBO_BASE_TIP_RATE = 0.1;
 export const COMBO_REGISTER_EXTEND_SECONDS = 6;
 
+/** Step 17: Rewarded ad placements tuning (opt-in boosts, bonuses, cooldowns). */
+export const REWARD_BOOST_DURATION_SEC = 120;
+export const REWARD_BOOST_MULTIPLIER = 1.5;
+/** Extra cooldown after the 2-minute boost ends before it can be claimed again. */
+export const REWARD_BOOST_COOLDOWN_AFTER_SEC = 60;
+export const REWARD_CASH_BONUS_AMOUNT = 100;
+export const REWARD_CASH_BONUS_COOLDOWN_SEC = 120;
+export const REWARD_RESTOCK_COOLDOWN_SEC = 180;
+/** Upper bound used when sanitizing persisted cooldown timestamps. */
+export const REWARD_MAX_COOLDOWN_HORIZON_SEC = 600;
+
 export interface ComboTierDef {
   minStreak: number;
   multiplier: number;

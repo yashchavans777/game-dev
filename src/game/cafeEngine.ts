@@ -1095,7 +1095,8 @@ export class CafeEngine {
 
       const moveX = camForwardX * nf + camRightX * ns;
       const moveZ = camForwardZ * nf + camRightZ * ns;
-      const speed = isRunning ? 6.4 : 3.85;
+      const boostMultiplier = this.store.getSpeedBoostMultiplier();
+      const speed = (isRunning ? 6.4 : 3.85) * boostMultiplier;
 
       const nextX = this.playerPos.x + moveX * speed * dt;
       const nextZ = this.playerPos.z + moveZ * speed * dt;

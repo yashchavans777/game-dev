@@ -31,6 +31,7 @@ export class CafeAudio {
   private masterGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private muted: boolean;
+  private adMuted = false;
 
   constructor() {
     this.muted = readStoredMuted();
@@ -40,14 +41,39 @@ export class CafeAudio {
     return this.muted;
   }
 
+  public isAdMuted(): boolean {
+    return this.adMuted;
+  }
+
+  /**
+   * Step 16: temporary mute for commercial/rewarded breaks. This never writes
+   * to localStorage and never changes the player's saved mute preference.
+   */
+  public setAdMuted(muted: boolean): void {
+    if (this.adMuted === muted) return;
+    this.adMuted = muted;
+    this.applyOutputGain();
+  }
+
+  private isEffectivelyMuted(): boolean {
+    return this.muted || this.adMuted;
+  }
+
+  private applyOutputGain(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setTargetAtTime(
+      this.isEffectivelyMuted() ? 0 : MASTER_VOLUME,
+      now,
+      0.015,
+    );
+  }
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
     writeStoredMuted(muted);
-    if (this.ctx && this.masterGain) {
-      const now = this.ctx.currentTime;
-      this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setTargetAtTime(muted ? 0 : MASTER_VOLUME, now, 0.015);
-    }
+    this.applyOutputGain();
   }
 
   public toggleMute(): boolean {
@@ -62,7 +88,7 @@ export class CafeAudio {
         if (!Ctor) return;
         const ctx = new Ctor();
         const master = ctx.createGain();
-        master.gain.value = this.muted ? 0 : MASTER_VOLUME;
+        master.gain.value = this.isEffectivelyMuted() ? 0 : MASTER_VOLUME;
         master.connect(ctx.destination);
         this.ctx = ctx;
         this.masterGain = master;
@@ -78,7 +104,7 @@ export class CafeAudio {
   }
 
   private getReadyNodes(): { ctx: AudioContext; out: GainNode } | null {
-    if (this.muted || !this.ctx || !this.masterGain) return null;
+    if (this.isEffectivelyMuted() || !this.ctx || !this.masterGain) return null;
     if (this.ctx.state !== 'running') return null;
     return { ctx: this.ctx, out: this.masterGain };
   }

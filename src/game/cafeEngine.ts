@@ -627,6 +627,7 @@ export class CafeEngine {
     cookingSlots: [],
   };
   private modalOpen = false;
+  private adPaused = false;
 
   private readonly registerBeaconSprite: THREE.Sprite;
   private readonly registerBeaconMat: THREE.SpriteMaterial;
@@ -736,8 +737,19 @@ export class CafeEngine {
     }
   }
 
+  /** Step 16: freeze gameplay simulation and input while an ad break is shown. */
+  public setAdPaused(paused: boolean): void {
+    if (this.adPaused === paused) return;
+    this.adPaused = paused;
+    if (paused) {
+      this.keysDown.clear();
+      this.isDraggingCamera = false;
+      this.playerRunning = false;
+    }
+  }
+
   public triggerInteract(): void {
-    if (this.store.phase !== 'playing') return;
+    if (this.adPaused || this.store.phase !== 'playing') return;
     const prompt = this.store.prompt;
     if (!prompt) return;
 
@@ -879,6 +891,7 @@ export class CafeEngine {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
       return;
     }
+    if (this.adPaused) return;
     const code = e.code;
 
     if (this.store.phase !== 'playing') return;
@@ -903,14 +916,16 @@ export class CafeEngine {
   };
 
   private readonly handlePointerDown = (e: PointerEvent): void => {
-    if (this.store.phase !== 'playing' || this.modalOpen) return;
+    if (this.store.phase !== 'playing' || this.modalOpen || this.adPaused) return;
     this.isDraggingCamera = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
   };
 
   private readonly handlePointerMove = (e: PointerEvent): void => {
-    if (!this.isDraggingCamera || this.store.phase !== 'playing' || this.modalOpen) return;
+    if (!this.isDraggingCamera || this.store.phase !== 'playing' || this.modalOpen || this.adPaused) {
+      return;
+    }
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
     this.lastPointerX = e.clientX;
@@ -921,7 +936,7 @@ export class CafeEngine {
   };
 
   private readonly handleWheel = (e: WheelEvent): void => {
-    if (this.store.phase !== 'playing' || this.modalOpen) return;
+    if (this.store.phase !== 'playing' || this.modalOpen || this.adPaused) return;
     e.preventDefault();
     this.cameraZoom = Math.max(0.78, Math.min(1.38, this.cameraZoom + e.deltaY * 0.0008));
   };
@@ -940,9 +955,11 @@ export class CafeEngine {
     this.lastFrameMs = nowMs;
     this.elapsed += dt;
 
-    this.store.tick(dt);
+    if (!this.adPaused) {
+      this.store.tick(dt);
+    }
 
-    if (this.store.phase === 'playing' && !this.modalOpen && !this.store.daySummary) {
+    if (this.store.phase === 'playing' && !this.modalOpen && !this.adPaused && !this.store.daySummary) {
       this.updatePlayer(dt);
     } else {
       this.playerRunning = false;

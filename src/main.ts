@@ -4,6 +4,7 @@ import { ProfileCloudManager } from './game/authCloud.ts';
 import { CafeEngine } from './game/cafeEngine.ts';
 import { CafeStore } from './game/store.ts';
 import { createBusinessAdvisor } from './services/businessAdvisor.ts';
+import { getMonetizationService } from './services/monetization.ts';
 import { DaySummaryOverlay } from './ui/daySummaryOverlay.ts';
 import { CashRegisterModal } from './ui/cashRegisterModal.ts';
 import { CafeHud } from './ui/hud.ts';
@@ -26,6 +27,7 @@ function bootstrap(): void {
   const profiles = new ProfileCloudManager();
   const store = new CafeStore(profiles);
   const advisor = createBusinessAdvisor();
+  const monetization = getMonetizationService();
 
   let engine: CafeEngine | null = null;
   let hud: CafeHud | null = null;
@@ -105,6 +107,18 @@ function bootstrap(): void {
   engine = new CafeEngine(viewport, store, {
     onOpenOfficePc: openOfficePc,
     onOpenCashRegister: openCashRegister,
+  });
+
+  monetization.setDefaultCallbacks({
+    onPause: () => {
+      engine?.setAdPaused(true);
+    },
+    onResume: () => {
+      engine?.setAdPaused(false);
+    },
+    onMuteChange: (muted) => {
+      soundManager.setAdMuted(muted);
+    },
   });
 
   hud = new CafeHud(app, {
@@ -203,6 +217,7 @@ function bootstrap(): void {
 
   const onEscape = (e: KeyboardEvent): void => {
     if (e.code !== 'Escape') return;
+    if (monetization.isAdInProgress()) return;
     if (profileModal?.isOpen()) {
       soundManager.playClick();
       closeProfileModal();
@@ -268,6 +283,16 @@ function bootstrap(): void {
 
   syncUi();
   refreshProfileUi();
+
+  // Kick off provider init without blocking first paint / startup.
+  void monetization
+    .init()
+    .then(() => {
+      monetization.gameLoadingFinished();
+    })
+    .catch(() => {
+      // Provider-safe: never let monetization setup break bootstrap.
+    });
 
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {

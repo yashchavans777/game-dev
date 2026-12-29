@@ -29,6 +29,8 @@ import { setupCafeLighting } from './cafeLighting.ts';
 import type { CafeLightingHandle } from './cafeLighting.ts';
 import { createCafeSky } from './cafeSky.ts';
 import type { CafeSkyHandle } from './cafeSky.ts';
+import { createNeighborhood } from './neighborhood.ts';
+import type { NeighborhoodSystem } from './neighborhood.ts';
 
 export interface CafeEngineCallbacks {
   onOpenOfficePc: () => void;
@@ -615,6 +617,7 @@ export class CafeEngine {
   private readonly cameraController = new ProCameraController();
   private readonly lighting: CafeLightingHandle;
   private readonly sky: CafeSkyHandle;
+  private readonly neighborhood: NeighborhoodSystem;
   private modalOpen = false;
 
   private readonly registerBeaconSprite: THREE.Sprite;
@@ -667,6 +670,8 @@ export class CafeEngine {
     this.scene.add(this.world.root);
     this.lighting = setupCafeLighting(this.scene, this.renderer);
     this.sky = createCafeSky(this.scene);
+    this.neighborhood = createNeighborhood();
+    this.scene.add(this.neighborhood.group);
     this.cookingRings = new CookingRingOverlay(this.scene);
 
     this.registerBeaconCanvas = document.createElement('canvas');
@@ -935,6 +940,8 @@ export class CafeEngine {
 
     this.lighting.update(this.elapsed);
     this.sky.update(dt, this.elapsed);
+    // Ambient neighborhood life keeps moving even behind the Start overlay.
+    this.neighborhood.update(dt, this.elapsed);
     this.renderer.render(this.scene, this.camera);
     this.flushFeedbackEvents();
     this.rafId = requestAnimationFrame(this.loop);
@@ -1771,6 +1778,8 @@ export class CafeEngine {
     this.scene.remove(this.world.root);
     this.world.dispose();
     this.playerRig.dispose();
+    this.scene.remove(this.neighborhood.group);
+    this.neighborhood.dispose();
     this.sky.dispose();
     this.lighting.dispose();
     this.renderer.dispose();

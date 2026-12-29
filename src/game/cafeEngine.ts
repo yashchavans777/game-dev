@@ -31,6 +31,8 @@ import { createCafeSky } from './cafeSky.ts';
 import type { CafeSkyHandle } from './cafeSky.ts';
 import { createNeighborhood } from './neighborhood.ts';
 import type { NeighborhoodSystem } from './neighborhood.ts';
+import { createCafeParticles } from './particles.ts';
+import type { CafeParticleContext, CafeParticleHandle } from './particles.ts';
 
 export interface CafeEngineCallbacks {
   onOpenOfficePc: () => void;
@@ -618,6 +620,12 @@ export class CafeEngine {
   private readonly lighting: CafeLightingHandle;
   private readonly sky: CafeSkyHandle;
   private readonly neighborhood: NeighborhoodSystem;
+  private readonly particles: CafeParticleHandle;
+  private readonly particleContext: CafeParticleContext = {
+    espressoMachines: 1,
+    espressoBrewing: false,
+    cookingSlots: [],
+  };
   private modalOpen = false;
 
   private readonly registerBeaconSprite: THREE.Sprite;
@@ -673,6 +681,12 @@ export class CafeEngine {
     this.neighborhood = createNeighborhood();
     this.scene.add(this.neighborhood.group);
     this.cookingRings = new CookingRingOverlay(this.scene);
+    this.particles = createCafeParticles(this.scene);
+    this.particles.setViewport(
+      height,
+      this.renderer.getPixelRatio(),
+      this.camera.fov,
+    );
 
     this.registerBeaconCanvas = document.createElement('canvas');
     this.registerBeaconCanvas.width = REGISTER_BEACON_CANVAS_SIZE;
@@ -853,7 +867,12 @@ export class CafeEngine {
     const height = Math.max(240, this.container.clientHeight || window.innerHeight);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    if (this.renderer.getPixelRatio() !== pixelRatio) {
+      this.renderer.setPixelRatio(pixelRatio);
+    }
     this.renderer.setSize(width, height);
+    this.particles.setViewport(height, this.renderer.getPixelRatio(), this.camera.fov);
   };
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
@@ -942,6 +961,10 @@ export class CafeEngine {
     this.sky.update(dt, this.elapsed);
     // Ambient neighborhood life keeps moving even behind the Start overlay.
     this.neighborhood.update(dt, this.elapsed);
+    this.particleContext.espressoMachines = this.store.inventory.coffeeMachines;
+    this.particleContext.espressoBrewing = this.store.isMachineBrewing();
+    this.particleContext.cookingSlots = this.store.cookingSlots;
+    this.particles.update(dt, this.elapsed, this.particleContext);
     this.renderer.render(this.scene, this.camera);
     this.flushFeedbackEvents();
     this.rafId = requestAnimationFrame(this.loop);
@@ -959,18 +982,33 @@ export class CafeEngine {
     }
   }
 
+  private maybeEmitParticleBurst(ev: FeedbackEvent, x: number, y: number, z: number): void {
+    if (ev.tone === 'cash' || ev.tone === 'level') {
+      this.particles.emitRewardBurst(x, y, z, ev.tone);
+      return;
+    }
+    // Slot finishes are already celebrated by the particle system's state
+    // transition burst, so only seat / espresso perfect serves pulse here.
+    if (ev.tone === 'perfect' && (ev.target.kind === 'seat' || ev.target.kind === 'espresso')) {
+      this.particles.emitRewardBurst(x, y, z, ev.tone);
+    }
+  }
+
   private spawnFeedbackEvent(ev: FeedbackEvent, width: number, height: number): void {
     const offsetY = ev.offsetY ?? 0;
     const t = ev.target;
 
     if (t.kind === 'screen') {
       const yRatio = t.yRatio ?? 0.24;
+      this.feedbackPos.set(this.playerPos.x, this.playerPos.y + 2.35 + offsetY, this.playerPos.z);
+      this.maybeEmitParticleBurst(ev, this.feedbackPos.x, this.feedbackPos.y, this.feedbackPos.z);
       this.floatingText.spawnAtScreen(width * 0.5, height * yRatio, ev.text, ev.tone);
       return;
     }
 
     if (t.kind === 'world') {
       this.feedbackPos.set(t.x, t.y + offsetY, t.z);
+      this.maybeEmitParticleBurst(ev, this.feedbackPos.x, this.feedbackPos.y, this.feedbackPos.z);
       this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
       return;
     }
@@ -982,6 +1020,7 @@ export class CafeEngine {
       } else {
         this.feedbackPos.set(spot.x, spot.tableY + 1.55 + offsetY, spot.z);
       }
+      this.maybeEmitParticleBurst(ev, this.feedbackPos.x, this.feedbackPos.y, this.feedbackPos.z);
       this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
       return;
     }
@@ -989,17 +1028,20 @@ export class CafeEngine {
     if (t.kind === 'slot') {
       const coord = KITCHEN_SLOT_COORDS[t.slotId];
       this.feedbackPos.set(coord.x, 1.85 + offsetY, coord.z);
+      this.maybeEmitParticleBurst(ev, this.feedbackPos.x, this.feedbackPos.y, this.feedbackPos.z);
       this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
       return;
     }
 
     if (t.kind === 'espresso') {
       this.feedbackPos.set(ZONES.espressoStation.x, 2.0 + offsetY, ZONES.espressoStation.z - 0.65);
+      this.maybeEmitParticleBurst(ev, this.feedbackPos.x, this.feedbackPos.y, this.feedbackPos.z);
       this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
       return;
     }
 
     this.feedbackPos.set(this.playerPos.x, this.playerPos.y + 2.2 + offsetY, this.playerPos.z);
+    this.maybeEmitParticleBurst(ev, this.feedbackPos.x, this.feedbackPos.y, this.feedbackPos.z);
     this.floatingText.spawnAtWorld(this.feedbackPos, ev.text, ev.tone);
   }
 
@@ -1760,6 +1802,7 @@ export class CafeEngine {
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.floatingText.destroy();
     this.cookingRings.dispose();
+    this.particles.dispose();
     for (const vis of this.customerVisuals.values()) {
       this.disposeCustomerVisual(vis);
     }

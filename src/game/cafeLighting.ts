@@ -149,6 +149,17 @@ export function setupCafeLighting(
     blending: THREE.AdditiveBlending,
     fog: false,
   });
+  // Step 15: subtle wide warm bloom halo around each pendant without global post-processing.
+  const bloomHaloMat = new THREE.SpriteMaterial({
+    map: haloTex,
+    color: 0xffb45c,
+    transparent: true,
+    opacity: 0.16,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    toneMapped: false,
+  });
 
   scene.updateMatrixWorld(true);
   const bulbs: THREE.Vector3[] = [];
@@ -161,11 +172,16 @@ export function setupCafeLighting(
   });
   for (const [x, z] of PENDANTS) {
     const bulb = bulbs.find((p) => p.y < 4.2 && Math.hypot(p.x - x, p.z - z) < 0.6);
+    const haloPosY = bulb ? bulb.y : PENDANT_FALLBACK_Y;
     const halo = new THREE.Sprite(haloMat);
-    halo.position.set(x, bulb ? bulb.y : PENDANT_FALLBACK_Y, z);
+    halo.position.set(x, haloPosY, z);
     halo.scale.set(0.95, 0.95, 1);
     halo.raycast = () => {};
-    group.add(halo);
+    const bloomHalo = new THREE.Sprite(bloomHaloMat);
+    bloomHalo.position.set(x, haloPosY, z);
+    bloomHalo.scale.set(2.25, 2.25, 1);
+    bloomHalo.raycast = () => {};
+    group.add(halo, bloomHalo);
   }
 
   // ---- Window sunbeams ----
@@ -197,6 +213,7 @@ export function setupCafeLighting(
     update: (elapsed: number) => {
       const breath = 1 + Math.sin(elapsed * 1.7) * 0.02;
       haloMat.opacity = 0.5 * breath;
+      bloomHaloMat.opacity = 0.16 * (1 + Math.sin(elapsed * 1.7 + 0.6) * 0.06);
       counterPool.intensity = 10 * breath;
       seatingPool.intensity = 16 * breath;
     },
@@ -210,6 +227,7 @@ export function setupCafeLighting(
       shaftMat.dispose();
       shaftTex.dispose();
       haloMat.dispose();
+      bloomHaloMat.dispose();
       haloTex.dispose();
       scene.environment = null;
       envRT.dispose();

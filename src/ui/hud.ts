@@ -1,10 +1,13 @@
 import { soundManager } from '../game/audio.ts';
+import { getAvatarPreset } from '../game/authCloud.ts';
 import type { QuestHudState } from '../game/quests.ts';
 import type {
   CafeHudSnapshot,
   CarriedItem,
   CarriedItemQuality,
   CheckoutMode,
+  CloudSyncState,
+  GamerProfile,
   OrderTicketType,
 } from '../game/types.ts';
 
@@ -84,6 +87,7 @@ export interface HudCallbacks {
   onToggleCheckoutMode?: () => void;
   onMoveVector?: (x: number, y: number) => void;
   onSprintChange?: (sprinting: boolean) => void;
+  onOpenProfile?: () => void;
 }
 
 export type CafeHudCallbacks = HudCallbacks;
@@ -291,6 +295,12 @@ export class CafeHud {
   private readonly questFillEl: HTMLElement;
   private readonly questCountEl: HTMLElement;
   private readonly questRewardEl: HTMLElement;
+  private readonly profileChipBtn: HTMLButtonElement;
+  private readonly profileAvatarEl: HTMLElement;
+  private readonly profileNameEl: HTMLElement;
+  private readonly profileStatusTextEl: HTMLElement;
+  private readonly profileDotEl: HTMLElement;
+  private readonly profileActionEl: HTMLElement;
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
     this.root = document.createElement('div');
@@ -322,6 +332,18 @@ export class CafeHud {
 
             <button type="button" class="hud-audio-btn" data-act="mute" aria-label="Mute sound" aria-pressed="false" title="Mute sound">
               <span class="audio-ico" data-r="audio-ico">${SVG_ICONS.soundOn}</span>
+            </button>
+
+            <button type="button" class="profile-chip hud-profile-chip" data-act="profile" title="Profile, Sign-In &amp; Cloud Save">
+              <span class="profile-avatar" data-r="profile-avatar" aria-hidden="true"></span>
+              <span class="profile-chip-copy">
+                <strong data-r="profile-name">Guest Player</strong>
+                <small class="profile-chip-status">
+                  <span class="sync-dot" data-r="profile-dot"></span>
+                  <span data-r="profile-status-text">Local</span>
+                </small>
+              </span>
+              <span class="profile-chip-action" data-r="profile-action">Sign in</span>
             </button>
           </div>
 
@@ -512,6 +534,12 @@ export class CafeHud {
     this.questFillEl = q('[data-r="quest-fill"]');
     this.questCountEl = q('[data-r="quest-count"]');
     this.questRewardEl = q('[data-r="quest-reward"]');
+    this.profileChipBtn = q<HTMLButtonElement>('[data-act="profile"]');
+    this.profileAvatarEl = q('[data-r="profile-avatar"]');
+    this.profileNameEl = q('[data-r="profile-name"]');
+    this.profileStatusTextEl = q('[data-r="profile-status-text"]');
+    this.profileDotEl = q('[data-r="profile-dot"]');
+    this.profileActionEl = q('[data-r="profile-action"]');
 
     this.syncAudioButton();
     this.audioBtn.addEventListener('click', () => {
@@ -537,6 +565,10 @@ export class CafeHud {
     });
     q('[data-act="interact"]').addEventListener('click', () => {
       callbacks.onInteract();
+    });
+    this.profileChipBtn.addEventListener('click', () => {
+      soundManager.playClick();
+      callbacks.onOpenProfile?.();
     });
     this.checkoutToggleEl.addEventListener('click', () => {
       callbacks.onToggleCheckoutMode?.();
@@ -1153,6 +1185,32 @@ export class CafeHud {
       this.toastEl.hidden = true;
       this.lastToastKey = '';
     }
+  }
+
+  setProfile(profile: GamerProfile, sync: CloudSyncState): void {
+    const preset = getAvatarPreset(profile.avatarId);
+    this.profileAvatarEl.textContent = preset.emoji;
+    this.profileAvatarEl.style.backgroundColor = preset.color;
+    this.profileAvatarEl.style.background = `linear-gradient(180deg, ${preset.color}, color-mix(in srgb, ${preset.color} 62%, #170c07))`;
+    this.profileNameEl.textContent = profile.displayName;
+    const statusLabel =
+      sync.status === 'synced'
+        ? 'Synced'
+        : sync.status === 'syncing'
+          ? 'Syncing…'
+          : sync.status === 'offline'
+            ? 'Offline'
+            : sync.status === 'conflict'
+              ? 'Conflict'
+              : sync.status === 'error'
+                ? 'Sync error'
+                : 'Local';
+    this.profileStatusTextEl.textContent = statusLabel;
+    this.profileDotEl.dataset.status = sync.status;
+    this.profileActionEl.textContent = profile.provider === 'google' ? 'Account' : 'Sign in';
+    this.profileChipBtn.dataset.provider = profile.provider;
+    this.profileChipBtn.dataset.status = sync.status;
+    this.profileChipBtn.title = `${profile.displayName} · ${sync.message}`;
   }
 
   destroy(): void {

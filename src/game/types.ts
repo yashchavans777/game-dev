@@ -384,6 +384,32 @@ export interface PersistedCafeData {
   questState?: PersistedQuestData;
 }
 
+export type ProfileProvider = 'guest' | 'google';
+
+export interface GamerProfile {
+  id: string;
+  displayName: string;
+  avatarId: string;
+  provider: ProfileProvider;
+  email?: string;
+  createdAt: number;
+  lastSyncAt: number | null;
+}
+
+export type CloudSyncStatus = 'local' | 'syncing' | 'synced' | 'offline' | 'conflict' | 'error';
+
+export interface CloudSyncState {
+  status: CloudSyncStatus;
+  message: string;
+  lastSyncAt: number | null;
+}
+
+export interface CloudConflictInfo {
+  profileId: string;
+  localUpdatedAt: number;
+  cloudUpdatedAt: number;
+}
+
 export interface CafeHudSnapshot {
   cafeName: string;
   gender: CharacterGender;

@@ -1,5 +1,6 @@
 import './style.css';
 import { soundManager } from './game/audio.ts';
+import { ProfileCloudManager } from './game/authCloud.ts';
 import { CafeEngine } from './game/cafeEngine.ts';
 import { CafeStore } from './game/store.ts';
 import { createBusinessAdvisor } from './services/businessAdvisor.ts';
@@ -7,6 +8,7 @@ import { DaySummaryOverlay } from './ui/daySummaryOverlay.ts';
 import { CashRegisterModal } from './ui/cashRegisterModal.ts';
 import { CafeHud } from './ui/hud.ts';
 import { OfficePcModal } from './ui/officePcModal.ts';
+import { ProfileModal } from './ui/profileModal.ts';
 import { StartOverlay } from './ui/startOverlay.ts';
 
 function bootstrap(): void {
@@ -21,7 +23,8 @@ function bootstrap(): void {
   viewport.id = 'game-viewport';
   app.appendChild(viewport);
 
-  const store = new CafeStore();
+  const profiles = new ProfileCloudManager();
+  const store = new CafeStore(profiles);
   const advisor = createBusinessAdvisor();
 
   let engine: CafeEngine | null = null;
@@ -30,6 +33,7 @@ function bootstrap(): void {
   let registerModal: CashRegisterModal | null = null;
   let startOverlay: StartOverlay | null = null;
   let daySummaryOverlay: DaySummaryOverlay | null = null;
+  let profileModal: ProfileModal | null = null;
 
   const unlockAudio = (): void => {
     soundManager.unlock();
@@ -47,7 +51,7 @@ function bootstrap(): void {
 
   const openOfficePc = (): void => {
     if (store.phase !== 'playing' || store.daySummary || !pcModal) return;
-    if (registerModal?.isOpen()) return;
+    if (registerModal?.isOpen() || profileModal?.isOpen()) return;
     pcModal.open(store.getOfficePcData());
     engine?.setModalOpen(true);
     store.recordOfficePcOpened();
@@ -56,14 +60,14 @@ function bootstrap(): void {
 
   const closeOfficePc = (): void => {
     pcModal?.close();
-    if (!registerModal?.isOpen()) {
+    if (!registerModal?.isOpen() && !profileModal?.isOpen()) {
       engine?.setModalOpen(false);
     }
   };
 
   const openCashRegister = (checkoutId: string): void => {
     if (store.phase !== 'playing' || store.daySummary || !registerModal) return;
-    if (store.checkoutMode !== 'register' || pcModal?.isOpen()) return;
+    if (store.checkoutMode !== 'register' || pcModal?.isOpen() || profileModal?.isOpen()) return;
     const snap = store.getHudSnapshot();
     const checkout = snap.frontCheckout;
     if (!checkout) return;
@@ -75,7 +79,25 @@ function bootstrap(): void {
   const closeCashRegister = (): void => {
     if (!registerModal?.isOpen()) return;
     registerModal.close();
-    if (!pcModal?.isOpen()) {
+    if (!pcModal?.isOpen() && !profileModal?.isOpen()) {
+      engine?.setModalOpen(false);
+    }
+  };
+
+  const openProfileModal = (): void => {
+    if (!profileModal || profileModal.isOpen()) return;
+    if (pcModal?.isOpen() || registerModal?.isOpen()) return;
+    if (store.daySummary) return;
+    profileModal.open();
+    if (store.phase === 'playing') {
+      engine?.setModalOpen(true);
+    }
+  };
+
+  const closeProfileModal = (): void => {
+    if (!profileModal?.isOpen()) return;
+    profileModal.close();
+    if (store.phase === 'playing' && !pcModal?.isOpen() && !registerModal?.isOpen()) {
       engine?.setModalOpen(false);
     }
   };
@@ -96,9 +118,11 @@ function bootstrap(): void {
     onInteract: () => {
       engine?.triggerInteract();
     },
+    onOpenProfile: openProfileModal,
     onEndDay: () => {
       closeOfficePc();
       closeCashRegister();
+      closeProfileModal();
       store.endDayNow();
     },
   });
@@ -148,6 +172,13 @@ function bootstrap(): void {
     onSubmitChange: (checkoutId, givenAmount) => store.submitRegisterChange(checkoutId, givenAmount),
   });
 
+  profileModal = new ProfileModal(app, profiles, {
+    onClose: closeProfileModal,
+    onRequestSync: () => {
+      void store.saveAndSync();
+    },
+  });
+
   startOverlay = new StartOverlay(
     app,
     store.cafeName,
@@ -158,6 +189,7 @@ function bootstrap(): void {
         if (store.phase !== 'start') return;
         engine?.refreshBranding(cafeName || 'Oak & Ember Café', gender);
       },
+      onOpenProfile: openProfileModal,
       onStart: (cafeName, gender, resetProgress) => {
         soundManager.unlock();
         soundManager.playClick();
@@ -171,6 +203,11 @@ function bootstrap(): void {
 
   const onEscape = (e: KeyboardEvent): void => {
     if (e.code !== 'Escape') return;
+    if (profileModal?.isOpen()) {
+      soundManager.playClick();
+      closeProfileModal();
+      return;
+    }
     if (registerModal?.isOpen()) {
       soundManager.playClick();
       closeCashRegister();
@@ -183,8 +220,23 @@ function bootstrap(): void {
   };
   window.addEventListener('keydown', onEscape);
 
+  let lastBrandKey = '';
+  const refreshProfileUi = (): void => {
+    const active = profiles.getActiveProfile();
+    const syncState = profiles.getSyncState();
+    startOverlay?.updateProfile(active, syncState);
+    hud?.setProfile(active, syncState);
+    profileModal?.refresh();
+  };
+
   const syncUi = (): void => {
     const snap = store.getHudSnapshot();
+    const brandKey = `${snap.cafeName}|${snap.gender}|${store.hasSave()}`;
+    if (brandKey !== lastBrandKey) {
+      lastBrandKey = brandKey;
+      engine?.refreshBranding(snap.cafeName, snap.gender);
+      startOverlay?.refresh(snap.cafeName, snap.gender, store.hasSave());
+    }
     hud?.update(snap);
     daySummaryOverlay?.update(snap.daySummary);
     if (pcModal?.isOpen()) {
@@ -206,6 +258,7 @@ function bootstrap(): void {
   };
 
   const unsubscribe = store.subscribe(syncUi);
+  const unsubscribeProfiles = profiles.subscribe(refreshProfileUi);
 
   // Periodic lightweight UI sync for live clock/order counters (CafeHud diffs every field)
   const syncTimer = window.setInterval(() => {
@@ -214,6 +267,7 @@ function bootstrap(): void {
   }, 350);
 
   syncUi();
+  refreshProfileUi();
 
   if (import.meta.hot) {
     import.meta.hot.dispose(() => {
@@ -222,10 +276,13 @@ function bootstrap(): void {
       window.removeEventListener('keydown', onEscape);
       window.clearInterval(syncTimer);
       unsubscribe();
+      unsubscribeProfiles();
+      profiles.dispose();
       engine?.dispose();
       hud?.destroy();
       pcModal?.destroy();
       registerModal?.destroy();
+      profileModal?.destroy();
       startOverlay?.destroy();
       daySummaryOverlay?.destroy();
     });

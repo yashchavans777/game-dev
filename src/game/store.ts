@@ -20,10 +20,10 @@ import {
   SERVING_TRAY_CAPACITIES,
   SERVING_TRAY_MAX_LEVEL,
   SERVING_TRAY_UPGRADE_COSTS,
-  STORAGE_KEY,
   ZONES,
   type ComboTierDef,
 } from './constants.ts';
+import { ProfileCloudManager } from './authCloud.ts';
 import {
   QUEST_LIST,
   getQuestHudState,
@@ -392,26 +392,6 @@ function moveToward(
   };
 }
 
-function safeReadStorage(): PersistedCafeData | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedCafeData>;
-    if (parsed.version !== 1 || typeof parsed.cash !== 'number') return null;
-    return parsed as PersistedCafeData;
-  } catch {
-    return null;
-  }
-}
-
-function safeWriteStorage(data: PersistedCafeData): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch {
-    // Ignore storage errors in sandboxed/private contexts.
-  }
-}
-
 export class CafeStore {
   public cafeName = 'Oak & Ember Café';
   public gender: CharacterGender = 'male';
@@ -509,14 +489,92 @@ export class CafeStore {
   private questDaysCompleted = 0;
   private isCheckingQuests = false;
   private feedbackQueue: FeedbackEvent[] = [];
+  public readonly profiles: ProfileCloudManager;
 
-  constructor() {
+  constructor(profiles?: ProfileCloudManager) {
+    this.profiles = profiles ?? new ProfileCloudManager();
     this.initFreshCollections();
-    const saved = safeReadStorage();
+    this.profiles.setReloadHandler((data) => {
+      this.applyProfileSave(data);
+    });
+    const saved = this.profiles.readActiveSave();
     if (saved) {
       this.applyPersistedData(saved);
       this.hasSavedRun = true;
     }
+  }
+
+  private resetToFreshState(): void {
+    this.cafeName = 'Oak & Ember Café';
+    this.gender = 'male';
+    this.phase = 'start';
+    this.cameraMode = 'follow';
+    this.cash = 320;
+    this.totalRevenue = 0;
+    this.totalServed = 0;
+    this.dayTime = 0;
+    this.dayNumber = 1;
+    this.clockMinutes = DAY_OPEN_MINUTES;
+    this.level = 1;
+    this.xp = 0;
+    this.cleanliness = 100;
+    this.unlockedDesks = 1;
+    this.inventory = {
+      cups: 28,
+      coffeePowder: 24,
+      milk: 22,
+      sugar: 28,
+      rawFries: 20,
+      rawPatties: 18,
+      buns: 18,
+      coffeeMachines: 1,
+    };
+    this.bestStreak = 0;
+    this.ratingPenalty = 0;
+    this.prepRackCursor = 0;
+    this.currentQuestIndex = 0;
+    this.questOfficePcOpened = 0;
+    this.questInventoryBought = 0;
+    this.questDaysCompleted = 0;
+    this.isCheckingQuests = false;
+    this.feedbackQueue = [];
+    this.nextCustomerId = 1;
+    this.nextOrderId = 1;
+    this.nextWorkerId = 1;
+    this.spawnTimer = 2.0;
+    this.saveTimer = 0;
+    this.wageTimer = 0;
+    this.warningTickTimer = 0;
+    this.brewingFlashTimer = 0;
+    this.prompt = null;
+    this.playerFloor = 1;
+    this.toast = null;
+    this.hasSavedRun = false;
+    this.initFreshCollections();
+  }
+
+  private applyProfileSave(data: PersistedCafeData | null): void {
+    const wasPlaying = this.phase === 'playing';
+    this.resetToFreshState();
+    if (data) {
+      this.applyPersistedData(data);
+      this.hasSavedRun = true;
+    }
+    if (wasPlaying) {
+      this.phase = 'playing';
+      this.spawnTimer = 1.2;
+      if (this.customers.length === 0) {
+        this.trySpawnCustomer();
+      }
+    }
+    this.notify();
+  }
+
+  public saveAndSync(): Promise<void> {
+    if (this.hasSavedRun) {
+      this.save();
+    }
+    return this.profiles.syncNow(true);
   }
 
   private emitFeedback(event: FeedbackEvent): void {
@@ -2343,6 +2401,8 @@ export class CafeStore {
       xpToNext: this.getXpToNext(),
     };
     this.save();
+    // Day completion is a natural cloud-save checkpoint (no-op for guests).
+    void this.profiles.syncNow(false);
     this.notify();
   }
 
@@ -3256,7 +3316,7 @@ export class CafeStore {
         daysCompleted: this.questDaysCompleted,
       },
     };
-    safeWriteStorage(data);
+    this.profiles.writeActiveSave(data);
   }
 
   private applyPersistedData(data: PersistedCafeData): void {

@@ -18,6 +18,12 @@ import {
   createDetailedTallPlant,
 } from './cafeProps.ts';
 import {
+  createDetailedExecDesk,
+  createDetailedFloorLamp,
+  createDetailedFrontCounter,
+  createDetailedWorkerDesk,
+} from './cafeFixtures.ts';
+import {
   createDeliveryBoxLabelTexture,
   createDeliverySpotTexture,
   createGoldenGlowTexture,
@@ -268,58 +274,7 @@ export function buildCafeWorld(
   }
 
   // ---- Floor 1: Front Counter / Order Station ----
-  const counterGroup = new THREE.Group();
-  const counterBase = new THREE.Mesh(new THREE.BoxGeometry(6.4, 1.0, 1.1), slatWoodMat);
-  counterBase.position.set(-1.0, 0.5, -1.65);
-  counterBase.castShadow = true;
-  counterBase.receiveShadow = true;
-  counterGroup.add(counterBase);
-
-  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(6.65, 0.12, 1.32), marbleMat);
-  counterTop.position.set(-1.0, 1.06, -1.65);
-  counterTop.castShadow = true;
-  counterTop.receiveShadow = true;
-  counterGroup.add(counterTop);
-
-  // POS Register
-  const posStand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.14), darkMetalMat);
-  posStand.position.set(-1.0, 1.25, -1.65);
-  const posScreen = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.32, 0.05), darkMetalMat);
-  posScreen.position.set(-1.0, 1.42, -1.62);
-  posScreen.rotation.x = -0.22;
-  const posGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.38, 0.24),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
-  );
-  posGlow.position.set(-1.0, 1.42, -1.59);
-  posGlow.rotation.x = -0.22;
-  counterGroup.add(posStand, posScreen, posGlow);
-
-  // Pastry display case
-  const pastryGlass = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.56, 0.72), glassMat);
-  pastryGlass.position.set(1.05, 1.4, -1.6);
-  const pastryColors = [0xd97706, 0xfbbf24, 0x92400e, 0xfde68a];
-  for (let i = 0; i < 4; i += 1) {
-    const pastry = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.13, 0.09, 10),
-      new THREE.MeshStandardMaterial({ color: pastryColors[i] ?? 0xd97706, roughness: 0.8 }),
-    );
-    pastry.position.set(0.58 + i * 0.31, 1.18, -1.6);
-    counterGroup.add(pastry);
-  }
-  counterGroup.add(pastryGlass);
-
-  // Stacked cups on counter
-  for (let i = 0; i < 3; i += 1) {
-    const cup = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.06, 0.045, 0.18, 10),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }),
-    );
-    cup.position.set(-2.9 + i * 0.18, 1.21, -1.5);
-    counterGroup.add(cup);
-  }
-
-  root.add(counterGroup);
+  root.add(createDetailedFrontCounter());
   collision.addBox('counter-front', -4.25, 2.25, -2.25, -1.02, 0, 1.6);
 
   // ---- Floor 1: Back Kitchen / Espresso Prep Counter ----
@@ -553,39 +508,7 @@ export function buildCafeWorld(
   rug.receiveShadow = true;
   root.add(rug);
 
-  const execDesk = new THREE.Group();
-  const execTop = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 1.3), darkWoodMat);
-  execTop.position.set(ZONES.officePc.x, f2Y + 0.8, ZONES.officePc.z);
-  execTop.castShadow = true;
-  execTop.receiveShadow = true;
-  const execLegL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.78, 1.1), darkMetalMat);
-  execLegL.position.set(ZONES.officePc.x - 1.2, f2Y + 0.39, ZONES.officePc.z);
-  const execLegR = execLegL.clone();
-  execLegR.position.x = ZONES.officePc.x + 1.2;
-  const execFront = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 0.08), slatWoodMat);
-  execFront.position.set(ZONES.officePc.x, f2Y + 0.44, ZONES.officePc.z + 0.52);
-
-  // Executive Monitor with live dashboard texture
-  const pcStand = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.14), darkMetalMat);
-  pcStand.position.set(ZONES.officePc.x, f2Y + 0.98, ZONES.officePc.z - 0.18);
-  const pcBody = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.68, 0.08), darkMetalMat);
-  pcBody.position.set(ZONES.officePc.x, f2Y + 1.34, ZONES.officePc.z - 0.16);
-  const pcScreen = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.08, 0.58),
-    new THREE.MeshBasicMaterial({ map: createPcScreenTexture() }),
-  );
-  pcScreen.position.set(ZONES.officePc.x, f2Y + 1.34, ZONES.officePc.z - 0.11);
-  // Keyboard
-  const kb = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.03, 0.2), darkMetalMat);
-  kb.position.set(ZONES.officePc.x, f2Y + 0.88, ZONES.officePc.z + 0.22);
-  // Desk chair
-  const chairSeat = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.64), accentWallMat);
-  chairSeat.position.set(ZONES.officePc.x, f2Y + 0.52, ZONES.officePc.z - 0.95);
-  const chairBack = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.78, 0.12), accentWallMat);
-  chairBack.position.set(ZONES.officePc.x, f2Y + 0.95, ZONES.officePc.z - 1.24);
-
-  execDesk.add(execTop, execLegL, execLegR, execFront, pcStand, pcBody, pcScreen, kb, chairSeat, chairBack);
-  root.add(execDesk);
+  root.add(createDetailedExecDesk(f2Y));
   collision.addBox('exec-desk', ZONES.officePc.x - 1.42, ZONES.officePc.x + 1.42, ZONES.officePc.z - 0.68, ZONES.officePc.z + 0.68, f2Y, f2Y + 1.5);
 
   // Floating pulsing cyan interaction ring in front of the Office PC
@@ -650,16 +573,12 @@ export function buildCafeWorld(
   root.add(growthFrame);
 
   // Floor lamp beside executive desk
-  const lampPole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.85, 8), darkMetalMat);
-  lampPole.position.set(8.2, f2Y + 0.92, -6.4);
-  const lampShade = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 0.4, 12), lampGlowMat);
-  lampShade.position.set(8.2, f2Y + 1.88, -6.4);
-  root.add(lampPole, lampShade);
+  root.add(createDetailedFloorLamp(8.2, f2Y, -6.4, lampGlowMat));
 
   // ---- Floor 2: 4 Unlockable / Expandable Worker Desks ----
   const officeDeskGroups: Array<{ active: THREE.Group; locked: THREE.Group }> = [];
   for (const spot of OFFICE_DESK_SPOTS) {
-    const active = createWorkerDesk(spot.x, f2Y, spot.z, spot.facingYaw, darkWoodMat, marbleMat, darkMetalMat);
+    const active = createDetailedWorkerDesk(spot.x, f2Y, spot.z, spot.facingYaw);
     const locked = createLockedDeskBlueprint(spot.x, f2Y, spot.z);
     root.add(active, locked);
     officeDeskGroups.push({ active, locked });
@@ -1015,45 +934,6 @@ function createStockCrate(
       box.visible = ratio > 0.005;
     },
   };
-}
-
-function createWorkerDesk(
-  x: number,
-  floorY: number,
-  z: number,
-  facingYaw: number,
-  woodMat: THREE.Material,
-  topMat: THREE.Material,
-  metalMat: THREE.Material,
-): THREE.Group {
-  const g = new THREE.Group();
-  g.position.set(x, floorY, z);
-  g.rotation.y = facingYaw;
-
-  const deskTop = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.09, 0.85), topMat);
-  deskTop.position.set(0, 0.76, 0.62);
-  deskTop.castShadow = true;
-  deskTop.receiveShadow = true;
-  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.74, 0.74), woodMat);
-  legL.position.set(-0.78, 0.37, 0.62);
-  const legR = legL.clone();
-  legR.position.x = 0.78;
-
-  const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.42, 0.05), metalMat);
-  monitor.position.set(0, 1.06, 0.82);
-  const glow = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.6, 0.34),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide }),
-  );
-  glow.position.set(0, 1.06, 0.78);
-
-  const chair = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.1, 0.52), metalMat);
-  chair.position.set(0, 0.46, 0);
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.56, 0.09), metalMat);
-  back.position.set(0, 0.76, -0.24);
-
-  g.add(deskTop, legL, legR, monitor, glow, chair, back);
-  return g;
 }
 
 function createLockedDeskBlueprint(x: number, floorY: number, z: number): THREE.Group {

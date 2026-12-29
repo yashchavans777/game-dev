@@ -49,7 +49,96 @@ function createBadgeCanvas(): {
   texture.colorSpace = THREE.SRGBColorSpace;
   return { canvas, ctx, texture };
 }
+function addKitchenDecor(
+  root: THREE.Group,
+  steel: THREE.Material,
+  dark: THREE.Material,
+  wood: THREE.Material,
+  red: THREE.Material,
+): void {
+  const add = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+    rx = 0,
+  ): void => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.x = rx;
+    m.receiveShadow = true;
+    root.add(m);
+  };
+  const box = (w: number, h: number, d: number): THREE.BoxGeometry => new THREE.BoxGeometry(w, h, d);
 
+  // Fryer: oil well rims, rear hanger posts, dials, flue and hood
+  const rimX = box(0.76, 0.05, 0.03);
+  const rimZ = box(0.03, 0.05, 0.62);
+  const hook = box(0.025, 0.2, 0.025);
+  const rail = box(0.3, 0.02, 0.02);
+  const dial = new THREE.CylinderGeometry(0.035, 0.035, 0.04, 10);
+  for (const id of ['fryer-1', 'fryer-2'] as const) {
+    const { x, z } = KITCHEN_SLOT_COORDS[id];
+    add(rimX, steel, x, 1.02, z - 0.325);
+    add(rimX, steel, x, 1.02, z + 0.325);
+    add(rimZ, steel, x - 0.365, 1.02, z);
+    add(rimZ, steel, x + 0.365, 1.02, z);
+    add(hook, steel, x - 0.14, 1.12, z - 0.36);
+    add(hook, steel, x + 0.14, 1.12, z - 0.36);
+    add(rail, steel, x, 1.22, z - 0.36);
+    add(dial, dark, x - 0.2, 0.78, -7.72, Math.PI / 2);
+    add(dial, dark, x + 0.2, 0.78, -7.72, Math.PI / 2);
+  }
+  add(box(0.7, 0.62, 0.14), steel, -2.8, 1.81, -8.8);
+  add(box(1.9, 0.14, 0.5), steel, -2.8, 2.17, -8.64);
+
+  // Grill: side guards, griddle front lip, grease channel, knob bezels
+  const guard = box(0.05, 0.2, 0.96);
+  add(guard, steel, -1.31, 1.08, -8.31);
+  add(guard, steel, 0.71, 1.08, -8.31);
+  add(box(1.96, 0.05, 0.05), steel, -0.3, 1.01, -7.83);
+  add(box(1.8, 0.05, 0.04), dark, -0.3, 0.9, -7.775);
+  const bezel = new THREE.CylinderGeometry(0.075, 0.075, 0.025, 12);
+  for (const kx of [-0.95, -0.52, -0.08, 0.35]) {
+    add(bezel, steel, kx, 0.78, -7.785, Math.PI / 2);
+  }
+
+  // Backsplash lips
+  add(box(1.2, 0.12, 0.04), steel, -5.55, 1.06, -8.8);
+  add(box(2.28, 0.14, 0.04), steel, 2.4, 1.12, -8.87);
+
+  // Plates, squeeze bottles, knife block
+  const ceramic = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 });
+  const mustard = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.45 });
+  const plate = new THREE.CylinderGeometry(0.13, 0.1, 0.018, 16);
+  const bottle = new THREE.CylinderGeometry(0.045, 0.05, 0.2, 10);
+  const nozzle = new THREE.CylinderGeometry(0.008, 0.035, 0.07, 10);
+  const block = box(0.14, 0.14, 0.11);
+  const handle = box(0.025, 0.09, 0.03);
+  const props = (
+    px: number,
+    pz: number,
+    bx: number,
+    bz: number,
+    kx: number,
+    kz: number,
+    y: number,
+  ): void => {
+    for (let i = 0; i < 4; i += 1) add(plate, ceramic, px, y + 0.01 + i * 0.02, pz);
+    [red, mustard].forEach((mat, i) => {
+      add(bottle, mat, bx + i * 0.11, y + 0.1, bz);
+      add(nozzle, mat, bx + i * 0.11, y + 0.235, bz);
+    });
+    add(block, wood, kx, y + 0.07, kz);
+    for (const dx of [-0.04, 0, 0.04]) add(handle, dark, kx + dx, y + 0.18, kz);
+  };
+  props(-5.93, -8.6, -5.18, -8.6, -5.52, -8.62, 1.0);
+  props(3.2, -8.58, 3.24, -8.15, 3.2, -7.93, 1.05);
+}
+
+
+ 
 export function buildKitchenStations(
   collision: CollisionSystem,
   woodMat: THREE.Material,
@@ -189,7 +278,7 @@ export function buildKitchenStations(
   griddlePlate.receiveShadow = true;
   root.add(griddlePlate);
 
-  const grillSplash = new THREE.Mesh(new THREE.BoxGeometry(2.06, 0.46, 0.14), darkMetalMat);
+  const grillSplash = new THREE.Mesh(new THREE.BoxGeometry(2.06, 0.46, 0.14),chromeMat);
   grillSplash.position.set(-0.3, 1.24, -8.76);
   root.add(grillSplash);
 
@@ -375,7 +464,7 @@ export function buildKitchenStations(
       });
     }
   }
-
+  addKitchenDecor(root, chromeMat, darkMetalMat, woodMat, redHandleMat);
   let lastAsmKey = '';
 
   return {
@@ -385,7 +474,7 @@ export function buildKitchenStations(
       _holding: KitchenHoldingState,
       bunsCount: number,
       board: AssemblyBoardState,
-    ) => {
+    ) => { 
       bunStackGroup.visible = bunsCount > 0;
 
       // Sync staged assembly board props

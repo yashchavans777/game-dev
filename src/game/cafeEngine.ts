@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   CHECKOUT_BONUS_RATE,
   DELIVERY_CONFIG,
@@ -26,6 +25,8 @@ import type {
 } from './types.ts';
 import { buildCafeWorld } from './worldBuilder.ts';
 import type { CafeWorldHandle } from './worldBuilder.ts';
+import { setupCafeLighting } from './cafeLighting.ts';
+import type { CafeLightingHandle } from './cafeLighting.ts';
 
 export interface CafeEngineCallbacks {
   onOpenOfficePc: () => void;
@@ -610,8 +611,7 @@ export class CafeEngine {
   private cameraZoom = 1.0;
   private playerRunning = false;
   private readonly cameraController = new ProCameraController();
-  private readonly pmremGenerator: THREE.PMREMGenerator;
-  private readonly envRenderTarget: THREE.WebGLRenderTarget;
+  private readonly lighting: CafeLightingHandle;
   private modalOpen = false;
 
   private readonly registerBeaconSprite: THREE.Sprite;
@@ -648,24 +648,11 @@ export class CafeEngine {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height);
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xd7e8f7);
     this.scene.fog = new THREE.Fog(0xd7e8f7, 30, 82);
-
-    this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.pmremGenerator.compileEquirectangularShader();
-    const roomEnv = new RoomEnvironment();
-    this.envRenderTarget = this.pmremGenerator.fromScene(roomEnv, 0.04);
-    this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = 0.58;
-    roomEnv.dispose();
 
     this.camera = new THREE.PerspectiveCamera(52, width / height, 0.2, 120);
     this.camera.position.set(0, 5.5, 19.5);
@@ -674,10 +661,9 @@ export class CafeEngine {
     this.floatingText = new FloatingTextManager(container.parentElement ?? container);
     this.floatingText.setCamera(this.camera);
 
-    this.setupLighting();
-
     this.world = buildCafeWorld(this.store.cafeName, this.collision);
     this.scene.add(this.world.root);
+    this.lighting = setupCafeLighting(this.scene, this.renderer);
     this.cookingRings = new CookingRingOverlay(this.scene);
 
     this.registerBeaconCanvas = document.createElement('canvas');
@@ -841,36 +827,6 @@ export class CafeEngine {
     }
   }
 
-  private setupLighting(): void {
-    // Cool sky / warm ground bounce keeps shadows rich instead of flat gray
-    const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x7c634b, 0.85);
-    this.scene.add(hemi);
-
-    const sun = new THREE.DirectionalLight(0xfff2dc, 2.05);
-    sun.position.set(14, 24, 18);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.radius = 2.6;
-    sun.shadow.camera.near = 6;
-    sun.shadow.camera.far = 58;
-    sun.shadow.camera.left = -13;
-    sun.shadow.camera.right = 13;
-    sun.shadow.camera.top = 15;
-    sun.shadow.camera.bottom = -15;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.025;
-    this.scene.add(sun);
-
-    // Keep dynamic point lights minimal (2 here + 1 over the hot kitchen line = 3 total)
-    const counterLight = new THREE.PointLight(0xffd7a8, 12, 18, 1.6);
-    counterLight.position.set(-0.4, 3.3, 1.8);
-    this.scene.add(counterLight);
-
-    const officeLight = new THREE.PointLight(0xfff4e0, 14, 17, 1.5);
-    officeLight.position.set(2.4, 7.2, -4.6);
-    this.scene.add(officeLight);
-  }
-
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
@@ -974,6 +930,7 @@ export class CafeEngine {
     const pcNearby = this.store.prompt?.id === 'office-pc';
     this.world.updateAmbient(dt, this.elapsed, pcNearby, this.store.cookingSlots);
 
+    this.lighting.update(this.elapsed);
     this.renderer.render(this.scene, this.camera);
     this.flushFeedbackEvents();
     this.rafId = requestAnimationFrame(this.loop);
@@ -1810,9 +1767,7 @@ export class CafeEngine {
     this.scene.remove(this.world.root);
     this.world.dispose();
     this.playerRig.dispose();
-    this.scene.environment = null;
-    this.envRenderTarget.dispose();
-    this.pmremGenerator.dispose();
+    this.lighting.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

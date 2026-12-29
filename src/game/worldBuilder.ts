@@ -94,7 +94,7 @@ export function buildCafeWorld(
   const lampGlowMat = new THREE.MeshStandardMaterial({
     color: 0xfff0cc,
     emissive: 0xffb85c,
-    emissiveIntensity: 1.35,
+    emissiveIntensity: 1.6,
     roughness: 0.3,
   });
 
@@ -222,8 +222,8 @@ export function buildCafeWorld(
   // ---- Dynamic Storefront Sign & Interior Menu Sign ----
   const storefrontSignMat = new THREE.MeshStandardMaterial({
     map: createStorefrontSignTexture(initialCafeName),
-    emissive: 0x3b230f,
-    emissiveIntensity: 0.45,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.25,
     roughness: 0.4,
   });
   const storefrontSign = new THREE.Mesh(new THREE.BoxGeometry(8.8, 2.05, 0.22), storefrontSignMat);
@@ -233,12 +233,14 @@ export function buildCafeWorld(
 
   const menuBoardMat = new THREE.MeshStandardMaterial({
     map: createMenuBoardTexture(initialCafeName),
-    emissive: 0x20150d,
-    emissiveIntensity: 0.35,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.3,
     roughness: 0.5,
   });
   const menuBoard = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.9, 0.12), menuBoardMat);
   menuBoard.position.set(-1.0, 3.05, -0.58);
+  storefrontSignMat.emissiveMap = storefrontSignMat.map;
+  menuBoardMat.emissiveMap = menuBoardMat.map;
   root.add(menuBoard);
 
   // Rear storage directional sign
@@ -741,10 +743,12 @@ export function buildCafeWorld(
     updateCafeName: (cafeName: string) => {
       if (storefrontSignMat.map) storefrontSignMat.map.dispose();
       storefrontSignMat.map = createStorefrontSignTexture(cafeName);
+      storefrontSignMat.emissiveMap = storefrontSignMat.map;
       storefrontSignMat.needsUpdate = true;
 
       if (menuBoardMat.map) menuBoardMat.map.dispose();
       menuBoardMat.map = createMenuBoardTexture(cafeName);
+      menuBoardMat.emissiveMap = menuBoardMat.map;
       menuBoardMat.needsUpdate = true;
     },
     syncInventory: (inventory: InventoryState, isBrewing: boolean) => {

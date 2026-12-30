@@ -78,7 +78,7 @@ export function setupCafeLighting(
 ): CafeLightingHandle {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 0.97;
   renderer.shadowMap.enabled = true;
   // PCFSoftShadowMap was removed from WebGLRenderer; PCF + shadow.radius gives the soft edge
   renderer.shadowMap.type = THREE.PCFShadowMap;

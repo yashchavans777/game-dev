@@ -363,7 +363,7 @@ export function createCafeBloom(
   const composer = new EffectComposer(renderer, target);
   const renderPass = new RenderPass(scene, camera);
   // strength, radius, threshold
-  const bloomPass = new UnrealBloomPass(size.clone(), 0.22, 0.4, 1.05);
+  const bloomPass = new UnrealBloomPass(size.clone(), 0.1, 0.2, 1.85);
   const outputPass = new OutputPass(); // applies ACES tone mapping and sRGB once
   composer.addPass(renderPass);
   composer.addPass(bloomPass);

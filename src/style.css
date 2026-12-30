@@ -5367,3 +5367,285 @@ kbd {
     height: 16px;
   }
 }
+
+/* ==== Step G2: Frosted-Glass Simulator HUD (append at the very bottom) ==== */
+:root {
+  --g-dark: rgba(19, 20, 25, 0.66);
+  --g-warm: rgba(30, 22, 17, 0.74);
+  --g-soft: rgba(255, 255, 255, 0.08);
+  --g-line: rgba(255, 255, 255, 0.16);
+  --g-text: #fbf6ee;
+  --g-muted: #cdc3b6;
+  --g-amber: #f5c56b;
+  --g-shine: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --g-shadow: var(--g-shine), 0 8px 24px rgba(0, 0, 0, 0.28);
+  --g-blur: blur(14px) saturate(135%);
+  --g-gold: linear-gradient(180deg, #ffd987, #e3a33c);
+  --g-coral: linear-gradient(180deg, rgba(214, 82, 76, 0.94), rgba(165, 47, 51, 0.94));
+  --g-green: linear-gradient(180deg, rgba(38, 132, 92, 0.9), rgba(21, 94, 66, 0.9));
+  --g-blue: linear-gradient(180deg, rgba(54, 112, 176, 0.9), rgba(34, 76, 128, 0.9));
+}
+
+/* ---- Shared glass surfaces ---- */
+.pill-badge, .mini-pill, .game-btn, .profile-chip, .hud-audio-btn, .hud-boost-btn,
+.hud-checkout-toggle, .ctrl-chip, .order-card, .toast-pill, .interact-prompt,
+.hud-tray-bar, .sim-quest-banner, .hud-combo-badge, .pill-warn {
+  border: 1px solid var(--g-line);
+  background: var(--g-dark);
+  color: var(--g-text);
+  text-shadow: none;
+  box-shadow: var(--g-shadow);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+}
+
+/* Remove the arcade gloss caps */
+.pill-badge::before, .mini-pill::before, .game-btn::before, .hud-audio-btn::before,
+.hud-boost-btn::before, .sim-quest-banner::before, .start-card::before {
+  display: none;
+}
+
+/* Thin light halo keeps the dark-outlined SVG icons readable on glass */
+.pill-icon svg, .mini-ico svg, .btn-ico svg {
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.55));
+}
+
+.schedule-top, .schedule-day, .xp-level, .pill-cash-val, .brand-name,
+.boost-label, .sim-quest-line strong, .sim-quest-banner .sim-highlight,
+.quest-count, .combo-mult-chip, .combo-copy strong { text-shadow: none; }
+.schedule-day, .xp-level { color: var(--g-amber); }
+
+/* ---- Cash, XP, stats ---- */
+.pill-cash {
+  border-color: rgba(255, 222, 150, 0.45);
+  background:
+    repeating-linear-gradient(100deg, rgba(255, 255, 255, 0.05) 0 1px, transparent 1px 4px),
+    linear-gradient(180deg, rgba(150, 108, 34, 0.86), rgba(94, 63, 16, 0.86));
+}
+.cash-plus, .floor-chip, .prompt-key, .order-seat, .tray-cap-chip,
+.checkout-count-badge, .quest-reward, .profile-chip-action {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: var(--g-gold);
+  color: #2b1a04;
+  box-shadow: var(--g-shine);
+}
+.cash-plus.is-cooldown { background: #a9a7a3; color: #1d1d20; }
+
+.xp-gloss-track, .quest-progress-track, .order-patience {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.4);
+  box-shadow: none;
+}
+.xp-gloss-fill, .quest-progress-fill {
+  background: linear-gradient(90deg, #c98a2b, #ffd987);
+  box-shadow: var(--g-shine);
+  animation: none;
+}
+
+.pill-seats, .pill-orders, .mini-brand, .mini-pop, .mini-mult { background: var(--g-dark); color: var(--g-text); }
+.mini-pop strong { color: #ff9d9d; }
+.mini-mult strong { color: #9fd6ff; }
+.mini-delivery, .mini-held, .mini-held.is-box {
+  background: rgba(112, 76, 30, 0.82);
+  color: var(--g-text);
+  text-shadow: none;
+  box-shadow: var(--g-shadow);
+}
+.mini-delivery strong { color: #ffe0a3; }
+.mini-held.is-perfect {
+  border-color: #ffd987;
+  background: rgba(130, 92, 20, 0.86);
+  color: #fff6d8;
+  text-shadow: none;
+  box-shadow: var(--g-shine), 0 0 14px rgba(255, 201, 87, 0.5);
+}
+.mini-held.is-burnt, .pill-warn { background: var(--g-coral); color: #fff; text-shadow: none; }
+.mini-boost { background: var(--g-green); text-shadow: none; box-shadow: var(--g-shadow); }
+
+/* ---- Controls ---- */
+.btn-end-day, .btn-cam, .btn-pc { background: var(--g-dark); color: var(--g-text); text-shadow: none; }
+.btn-end-day { background: rgba(153, 78, 32, 0.82); }
+.btn-cam svg { filter: none; }
+.hud-audio-btn { background: var(--g-dark); }
+.hud-audio-btn.is-muted { background: var(--g-coral); }
+.hud-boost-btn { background: rgba(130, 92, 24, 0.82); color: var(--g-text); }
+.hud-boost-btn.is-active {
+  background: var(--g-green);
+  text-shadow: none;
+  box-shadow: var(--g-shine), 0 0 16px rgba(85, 214, 160, 0.45);
+}
+.hud-boost-btn.is-cooldown { background: rgba(70, 72, 78, 0.72); color: var(--g-muted); }
+
+.hud-checkout-toggle { background: var(--g-dark); color: var(--g-text); }
+.hud-checkout-toggle.is-register {
+  border-color: rgba(255, 217, 135, 0.6);
+  background: rgba(130, 92, 24, 0.82);
+  color: var(--g-text);
+  box-shadow: var(--g-shine), 0 0 14px rgba(245, 197, 107, 0.4);
+}
+
+/* ---- Order tickets (warm glass) ---- */
+.order-card { background: var(--g-warm); }
+.order-card.tone-mid { border-color: rgba(245, 181, 75, 0.65); }
+.order-card.tone-low { border-color: rgba(255, 112, 102, 0.8); background: rgba(72, 24, 24, 0.8); }
+.order-icon { border: 1px solid var(--g-line); background: rgba(255, 250, 240, 0.9); }
+.order-patience span { background: #3ecf8e; }
+.order-card.tone-mid .order-patience span { background: #f5b54b; }
+.order-card.tone-low .order-patience span { background: #ff6b61; }
+
+/* ---- Toast, prompt, quest, combo, tray ---- */
+.toast-pill[data-tone='success'] { background: var(--g-green); color: #fff; }
+.toast-pill[data-tone='warn'] { background: rgba(150, 76, 26, 0.88); color: #fff; }
+.toast-dot, .toast-pill[data-tone] .toast-dot { border: 0; background: var(--g-amber); }
+
+.interact-prompt { gap: 9px; padding: 6px 14px 6px 7px; border-radius: 999px; }
+.prompt-key {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  box-shadow: var(--g-shine), 0 2px 0 rgba(0, 0, 0, 0.3);
+}
+.prompt-copy small { color: var(--g-muted); }
+.sim-quest-banner { background: var(--g-dark); }
+.sim-quest-avatar { border: 1px solid var(--g-line); background: var(--g-soft); box-shadow: var(--g-shine); }
+
+.hud-combo-badge.tier-2 { background: var(--g-green); }
+.hud-combo-badge.tier-3 { background: var(--g-blue); }
+.hud-combo-badge.tier-4 { background: rgba(160, 82, 30, 0.86); }
+.hud-combo-badge.tier-5 { background: rgba(140, 100, 20, 0.88); color: #fff6d8; border-color: #ffd987; }
+.hud-combo-badge.tier-5 .combo-mult-chip { text-shadow: none; }
+.hud-combo-badge.tier-5 .combo-timer-fill { background: var(--g-gold); }
+@keyframes comboFirePulse {
+  0%, 100% { box-shadow: var(--g-shine), 0 0 10px rgba(245, 197, 107, 0.45); }
+  50% { box-shadow: var(--g-shine), 0 0 22px rgba(245, 197, 107, 0.8); }
+}
+
+.tray-bar-label, .hud-tray-bar.is-unlocked .tray-bar-label { color: var(--g-amber); }
+.tray-slot { border: 1px solid var(--g-line); background: var(--g-soft); color: var(--g-text); box-shadow: none; }
+.tray-slot.is-empty { border: 1px dashed rgba(255, 255, 255, 0.28); background: transparent; }
+.tray-slot.is-perfect { border-color: #ffd987; background: rgba(245, 197, 107, 0.25); color: #fff6d8; box-shadow: none; }
+.tray-slot.is-burnt { border-color: #ff8a80; background: var(--g-coral); color: #fff; box-shadow: none; }
+.tray-slot-star { color: var(--g-amber); }
+
+/* ---- Modals: one glass language ---- */
+.pc-backdrop, .reg-backdrop, .profile-backdrop, .day-summary-backdrop, .ad-break-backdrop {
+  background: rgba(10, 12, 16, 0.42);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+.start-card, .pc-window, .reg-window, .profile-window, .day-summary-card, .ad-break-card {
+  border: 1px solid var(--g-line);
+  background: var(--g-warm);
+  color: var(--g-text);
+  box-shadow: var(--g-shine), 0 24px 64px rgba(0, 0, 0, 0.42);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+}
+.pc-screen { border: 1px solid var(--g-line); background: rgba(12, 14, 19, 0.45); color: var(--g-text); }
+.pc-header, .reg-header, .profile-header {
+  border: 0;
+  border-bottom: 1px solid var(--g-line);
+  background: var(--g-soft);
+  box-shadow: none;
+}
+.pc-tabs { border-bottom: 1px solid var(--g-line); background: transparent; }
+
+.pc-card, .pc-card.is-upgrade-card, .pc-card.is-upgrade-card.is-maxed, .pc-stat-tile,
+.desk-banner, .hired-chip, .pc-insight, .pc-overview-advisor, .pc-emergency-banner,
+.pc-emergency-banner.is-blocked, .profile-section, .profile-active-card, .profile-row,
+.auth-signed-in, .sum-cell, .summary-profit-box, .gender-card {
+  border: 1px solid var(--g-line);
+  background: var(--g-soft);
+  color: var(--g-text);
+  box-shadow: var(--g-shine);
+}
+.pc-card.is-low { border-color: #ff7b72; background: rgba(180, 50, 50, 0.24); }
+.pc-card.is-active-staff, .auth-signed-in { border-color: rgba(92, 214, 153, 0.6); background: rgba(40, 150, 100, 0.2); }
+.pc-card.is-upgrade-card.is-maxed, .profile-row.is-active, .gender-card.is-selected {
+  border-color: var(--g-amber);
+  background: rgba(245, 197, 107, 0.18);
+}
+.pc-stat-tile:is(.is-pop, .is-mult, .is-staff, .is-desks, .is-cash, .is-streak) { background: var(--g-soft); }
+.pc-item-ico, .pc-item-ico.is-amber, .pc-item-ico.is-tray, .pc-overview-ico, .pc-monitor-ico,
+.pc-emergency-ico, .profile-header-ico {
+  border: 1px solid var(--g-line);
+  background: rgba(255, 250, 240, 0.88);
+  box-shadow: none;
+}
+
+/* Text that was dark-on-light */
+.pc-card-titles strong, .desk-banner-copy strong, .pc-insight-copy strong,
+.pc-overview-copy strong, .profile-section-head strong, .profile-row-copy strong,
+.auth-signed-in-copy strong, .auth-notice strong, .pc-title-copy strong { color: var(--g-text); text-shadow: none; }
+.pc-desc, .pc-price-tag, .pc-wage-tag, .pc-stat-tile span, .pc-stat-tile small,
+.desk-banner-copy small, .pc-insight-copy span, .pc-overview-copy p, .pc-emergency-kicker,
+.pc-emergency-copy small, .pc-emergency-banner.is-blocked :is(.pc-emergency-kicker, small),
+.profile-field > span, .profile-field-label, .profile-copy, .profile-note,
+.profile-row-copy small, .auth-signed-in-copy small { color: var(--g-muted); }
+.profile-action-note { color: #7ee2ad; }
+
+/* Tabs, inputs, small pills */
+.pc-tab, .avatar-option { border: 1px solid var(--g-line); background: var(--g-soft); color: var(--g-text); box-shadow: var(--g-shine); }
+.pc-tab:is(.tab-supplies, .tab-upgrades, .tab-staff, .tab-office, .tab-overview).is-active,
+.avatar-option.is-selected {
+  border-color: var(--g-amber);
+  background: rgba(245, 197, 107, 0.24);
+  color: #fff6e2;
+  text-shadow: none;
+  box-shadow: var(--g-shine);
+}
+.text-input, .profile-section .text-input, .profile-section .text-input:focus {
+  border: 1px solid var(--g-line);
+  background: rgba(0, 0, 0, 0.32);
+  color: var(--g-text);
+}
+.text-input:focus, .profile-section .text-input:focus { border-color: var(--g-amber); }
+.profile-row-tag, .auth-notice code { background: rgba(255, 255, 255, 0.14); color: var(--g-text); }
+.auth-notice, .profile-conflict, .auth-error {
+  border: 1px solid var(--g-amber);
+  background: rgba(245, 181, 75, 0.14);
+  color: var(--g-text);
+  box-shadow: none;
+}
+.profile-conflict, .auth-error { border-color: #ff7b72; background: rgba(214, 82, 76, 0.22); }
+
+/* ---- Button hierarchy: gold primary, glass secondary, coral danger ---- */
+.primary-btn, .secondary-btn, .profile-btn, .profile-close, .pc-action-btn, .reg-action,
+.ad-break-skip-btn, .summary-double-btn, .pc-close, .reg-close, .pc-advisor-badge, .chip-close {
+  border: 1px solid var(--g-line);
+  background: var(--g-soft);
+  color: var(--g-text);
+  text-shadow: none;
+  box-shadow: var(--g-shine), 0 3px 10px rgba(0, 0, 0, 0.22);
+}
+.primary-btn, .profile-btn.is-gold, .summary-double-btn, .reg-change,
+.pc-action-btn.is-amber, .pc-action-btn.pc-tray-upgrade-btn.is-gold { background: var(--g-gold); color: #2b1a04; }
+.pc-action-btn, .reg-quick { background: var(--g-blue); color: #fff; }
+.pc-action-btn.is-ok, .pc-emergency-btn { background: var(--g-green); color: #fff; }
+.pc-action-btn.is-blue { background: var(--g-blue); }
+.pc-close, .reg-close, .chip-close, .profile-btn.is-danger { background: var(--g-coral); color: #fff; }
+.pc-action-btn:disabled, .summary-double-btn:disabled:not(.is-pending):not(.is-claimed) {
+  background: rgba(120, 122, 130, 0.35);
+  color: var(--g-muted);
+}
+.summary-double-btn.is-claimed { background: var(--g-green); color: #fff; }
+.summary-double-btn .summary-double-copy small { color: inherit; }
+.reg-change.is-ready { background: var(--g-gold); box-shadow: var(--g-shine), 0 0 18px rgba(245, 197, 107, 0.6); }
+.reg-bill { border: 1px solid rgba(255, 255, 255, 0.28); box-shadow: var(--g-shine), 0 4px 12px rgba(0, 0, 0, 0.25); }
+.reg-lcd { border: 1px solid var(--g-line); box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.5); }
+@keyframes armedPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 112, 102, 0.55); }
+  50% { box-shadow: 0 0 0 5px rgba(255, 112, 102, 0.2); }
+}
+
+/* ---- Micro-transitions and fallbacks ---- */
+@media (prefers-reduced-motion: no-preference) {
+  .game-btn, .primary-btn, .secondary-btn, .profile-btn, .pc-action-btn, .pc-tab, .reg-action {
+    transition: transform 120ms ease, filter 120ms ease;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --g-dark: rgba(19, 20, 25, 0.94); --g-warm: rgba(30, 22, 17, 0.96); --g-blur: none; }
+}

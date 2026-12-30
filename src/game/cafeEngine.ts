@@ -31,8 +31,12 @@ import { createCafeSky } from './cafeSky.ts';
 import type { CafeSkyHandle } from './cafeSky.ts';
 import { createNeighborhood } from './neighborhood.ts';
 import type { NeighborhoodSystem } from './neighborhood.ts';
-import { createCafeParticles } from './particles.ts';
-import type { CafeParticleContext, CafeParticleHandle } from './particles.ts';
+import { createCafeParticles, createCafeBloom } from './particles.ts';
+import type {
+  CafeParticleContext,
+  CafeParticleHandle,
+  CafeBloomHandle,
+} from './particles.ts';
 
 export interface CafeEngineCallbacks {
   onOpenOfficePc: () => void;
@@ -621,6 +625,7 @@ export class CafeEngine {
   private readonly sky: CafeSkyHandle;
   private readonly neighborhood: NeighborhoodSystem;
   private readonly particles: CafeParticleHandle;
+  private readonly bloom: CafeBloomHandle;
   private readonly particleContext: CafeParticleContext = {
     espressoMachines: 1,
     espressoBrewing: false,
@@ -688,6 +693,7 @@ export class CafeEngine {
       this.renderer.getPixelRatio(),
       this.camera.fov,
     );
+    this.bloom = createCafeBloom(this.renderer, this.scene, this.camera);
 
     this.registerBeaconCanvas = document.createElement('canvas');
     this.registerBeaconCanvas.width = REGISTER_BEACON_CANVAS_SIZE;
@@ -885,6 +891,7 @@ export class CafeEngine {
     }
     this.renderer.setSize(width, height);
     this.particles.setViewport(height, this.renderer.getPixelRatio(), this.camera.fov);
+    this.bloom.setSize(width, height, this.renderer.getPixelRatio());
   };
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
@@ -982,7 +989,7 @@ export class CafeEngine {
     this.particleContext.espressoBrewing = this.store.isMachineBrewing();
     this.particleContext.cookingSlots = this.store.cookingSlots;
     this.particles.update(dt, this.elapsed, this.particleContext);
-    this.renderer.render(this.scene, this.camera);
+    this.bloom.render(dt);
     this.flushFeedbackEvents();
     this.rafId = requestAnimationFrame(this.loop);
   };
@@ -1821,6 +1828,7 @@ export class CafeEngine {
     this.floatingText.destroy();
     this.cookingRings.dispose();
     this.particles.dispose();
+    this.bloom.dispose();
     for (const vis of this.customerVisuals.values()) {
       this.disposeCustomerVisual(vis);
     }

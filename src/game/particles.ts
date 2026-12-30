@@ -79,6 +79,10 @@ function createSoftCircle(): THREE.CanvasTexture {
 /** Fixed-size ring buffer of point sprites. spawn() and step() never allocate. */
 class Pool {
   readonly points: THREE.Points;
+  private readonly count: number;
+  private readonly gravity: number;
+  private readonly grow: number;
+  private readonly fadeIn: boolean;
   private readonly geometry = new THREE.BufferGeometry();
   private readonly material: THREE.ShaderMaterial;
   private readonly pos: Float32Array;
@@ -95,13 +99,17 @@ class Pool {
   private dirty = true;
 
   constructor(
-    private readonly count: number,
+    count: number,
     map: THREE.Texture,
     blending: THREE.Blending,
-    private readonly gravity: number,
-    private readonly grow: number,
-    private readonly fadeIn: boolean,
+    gravity: number,
+    grow: number,
+    fadeIn: boolean,
   ) {
+    this.count = count;
+    this.gravity = gravity;
+    this.grow = grow;
+    this.fadeIn = fadeIn;
     this.pos = new Float32Array(count * 3);
     this.tint = new Float32Array(count * 3);
     this.vel = new Float32Array(count * 3);

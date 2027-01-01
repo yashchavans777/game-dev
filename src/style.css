@@ -1960,6 +1960,62 @@ kbd {
   color: #3b1d04;
 }
 
+.owner-skills-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 2.5px solid #0b1324;
+  background: linear-gradient(180deg, #e0f2fe 0%, #bae6fd 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.65), 0 3px 0 #0b1324;
+}
+
+.owner-skills-label strong {
+  font-size: 14px;
+  font-weight: 900;
+  color: #0b1324;
+}
+
+.owner-skills-label span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.pc-item-ico.is-owner-skill {
+  width: 56px;
+  height: 56px;
+  padding: 6px;
+  border-radius: 15px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(255, 255, 255, 0) 48%),
+    linear-gradient(180deg, #a7f3d0 0%, #38bdf8 100%);
+}
+
+.pill-owner-level {
+  background: linear-gradient(180deg, #a7f3d0 0%, #34d399 100%);
+  color: #064e3b;
+}
+
+.pc-bar.is-owner-progress {
+  height: 11px;
+}
+
+.pc-bar.is-owner-progress span {
+  background: linear-gradient(180deg, #fde047 0%, #f59e0b 100%);
+}
+
+.owner-upgrade-card[data-owner-upgrade='speed'] .pc-bar.is-owner-progress span {
+  background: linear-gradient(180deg, #fde047 0%, #f97316 100%);
+}
+
+.owner-upgrade-card[data-owner-upgrade='work'] .pc-bar.is-owner-progress span {
+  background: linear-gradient(180deg, #5eead4 0%, #0d9488 100%);
+}
+
+
 .pc-bar.is-tray-progress {
   height: 11px;
 }

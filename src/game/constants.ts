@@ -3,6 +3,7 @@ import type {
   DeskSpot,
   InventoryKey,
   OfficeWorkerTier,
+  OwnerUpgradeId,
   SeatSpot,
 } from './types.ts';
 
@@ -38,8 +39,35 @@ export const ZONES = {
   storageStation: { x: 7.0, z: -5.0 },
   officePc: { x: 6.1, y: WORLD.floor2Y, z: -5.5 },
   officePcInteract: { x: 6.1, y: WORLD.floor2Y, z: -4.25 },
+  ownerSeat: { x: 6.1, y: WORLD.floor2Y, z: -6.48 },
+  ownerStand: { x: 5.05, y: WORLD.floor2Y, z: -6.85 },
+  cashierSeat: { x: -3.15, y: 0, z: -2.78 },
+  cashierStand: { x: -3.15, y: 0, z: -3.72 },
+  cashierDesk: { x: -3.15, z: -2.12 },
   cleanerHome: { x: 4.2, z: 4.4 },
 } as const;
+
+/** Step 18A: glass owner's cabin on Floor 2 with a clear front doorway. */
+export const OWNER_CABIN = {
+  minX: 2.4,
+  maxX: 9.0,
+  minZ: -8.0,
+  maxZ: -3.0,
+  height: 2.75,
+  doorMinX: 5.0,
+  doorMaxX: 7.2,
+  wallThickness: 0.16,
+} as const;
+
+/** Step 18A: Owner Skills tuning. Lv.1 is the starting baseline; Lv.5 is max. */
+export const OWNER_UPGRADE_MAX_LEVEL = 5;
+export const OWNER_UPGRADE_BONUS_PER_LEVEL = 0.1;
+export const OWNER_UPGRADE_COSTS: Record<OwnerUpgradeId, readonly number[]> = {
+  speed: [160, 300, 520, 800],
+  work: [140, 260, 450, 720],
+};
+/** Step 18A: staff shift ends at 6:00 PM so everyone can walk home together. */
+export const SHIFT_END_MINUTES = 18 * 60;
 
 export const KITCHEN_SLOT_COORDS = {
   'fryer-1': { x: -3.28, z: -8.18, standZ: -7.05 },
@@ -129,10 +157,10 @@ export const SEAT_SPOTS: readonly SeatSpot[] = [
 ] as const;
 
 export const OFFICE_DESK_SPOTS: readonly DeskSpot[] = [
-  { index: 0, label: 'Growth Desk A', x: -3.5, z: -6.2, facingYaw: 0, unlockCost: 0 },
-  { index: 1, label: 'Growth Desk B', x: -0.5, z: -6.2, facingYaw: 0, unlockCost: 140 },
-  { index: 2, label: 'Strategy Desk C', x: -3.5, z: -3.2, facingYaw: Math.PI, unlockCost: 240 },
-  { index: 3, label: 'Executive Pod D', x: -0.5, z: -3.2, facingYaw: Math.PI, unlockCost: 360 },
+  { index: 0, label: 'Growth Desk A', x: -3.5, z: -6.55, facingYaw: 0, unlockCost: 0 },
+  { index: 1, label: 'Growth Desk B', x: -0.5, z: -6.55, facingYaw: 0, unlockCost: 140 },
+  { index: 2, label: 'Strategy Desk C', x: -3.5, z: -2.75, facingYaw: Math.PI, unlockCost: 240 },
+  { index: 3, label: 'Executive Pod D', x: -0.5, z: -2.75, facingYaw: Math.PI, unlockCost: 360 },
 ] as const;
 
 export const ESPRESSO_MACHINE_SLOTS: readonly { x: number; z: number }[] = [

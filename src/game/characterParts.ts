@@ -192,7 +192,7 @@ export function buildCharacterBody(root: THREE.Group, parent: THREE.Group, o: Ch
     knees: [leftKnee, rightKnee],
     shoulders: [leftShoulder, rightShoulder],
     elbows: [leftElbow, rightElbow],
-    typing: Boolean(o.blazer),
+    typing: Boolean(o.blazer || o.typing),
   };
 }
 
@@ -210,7 +210,10 @@ export function poseCharacter(
   const c = Math.cos(phase);
   const moving = anim === 'walk' || anim === 'run';
   const run = anim === 'run';
-  const sit = anim === 'sit';
+  const typing = anim === 'type';
+  const tapping = anim === 'tap';
+  const eating = anim === 'eat';
+  const sit = anim === 'sit' || typing || eating;
   let bob = 0;
   let twist = 0;
   let lean = 0;
@@ -223,9 +226,13 @@ export function poseCharacter(
     lean = run ? 0.14 : 0.04;
   } else if (sit) {
     hipY = SIT_HIP_Y;
-    lean = 0.03;
+    lean = typing ? 0.08 : eating ? 0.09 : 0.03;
+    if (typing) twist = Math.sin(phase * 0.7) * 0.025;
   } else if (anim === 'work') {
     lean = 0.1;
+  } else if (tapping) {
+    lean = 0.07;
+    twist = Math.sin(phase * 0.7) * 0.025;
   }
 
   for (let i = 0; i < 2; i += 1) {
@@ -249,9 +256,35 @@ export function poseCharacter(
     } else if (sit) {
       hipX = -1.4;
       kneeX = 1.45;
-      armX = -0.3;
-      elbowX = -0.95;
-      if (b.typing) elbowX = -1.25 + Math.sin(phase * 4 + i * Math.PI) * 0.07;
+      if (typing) {
+        // Seated office worker: alternating forearms/hands tapping keys, torso/head scanning monitor.
+        const tap = Math.sin(phase * 5.2 + i * Math.PI);
+        armX = -0.82 + tap * 0.055;
+        armZ = side * 0.04;
+        elbowX = -1.2 + Math.sin(phase * 7.4 + i * Math.PI) * 0.14;
+      } else if (eating) {
+        // Seated guest in drinking/eating state: right hand raises cup/food to mouth.
+        const lift = Math.sin(phase * 2.7);
+        if (side === 1) {
+          armX = -0.96 + lift * 0.16;
+          armZ = 0.17;
+          elbowX = -1.82 + lift * 0.22;
+        } else {
+          armX = -0.4;
+          armZ = -0.1;
+          elbowX = -1.08;
+        }
+      } else {
+        armX = -0.3;
+        elbowX = -0.95;
+        if (b.typing) elbowX = -1.25 + Math.sin(phase * 4 + i * Math.PI) * 0.07;
+      }
+    } else if (tapping) {
+      // Standing POS operator: elbows lifted, alternating finger taps + head nods.
+      const tap = Math.sin(phase * 5.2 + i * Math.PI);
+      armX = -0.86 + tap * 0.06;
+      armZ = side * 0.05;
+      elbowX = -1.22 + Math.sin(phase * 7.2 + i * Math.PI) * 0.16;
     } else if (anim === 'work') {
       armX = -0.45;
       elbowX = -1.0 + side * Math.sin(phase * 1.4) * 0.18;
@@ -272,11 +305,26 @@ export function poseCharacter(
 
   b.torso.position.y += (hipY - b.torso.position.y) * k;
   b.torso.rotation.x += (lean - b.torso.rotation.x) * k;
-  b.torso.rotation.y = twist;
-  const breathe = moving ? 0 : Math.sin(anim === 'work' ? phase * 0.35 : phase) * 0.012;
+  b.torso.rotation.y += (twist - b.torso.rotation.y) * k;
+  const breathe = moving
+    ? 0
+    : Math.sin(anim === 'work' ? phase * 0.35 : anim === 'eat' ? phase * 1.1 : phase) * 0.012;
   b.chest.scale.set(1 + breathe, 1 + breathe * 0.4, 1 + breathe * 1.6);
-  b.head.rotation.x = run ? -0.08 : anim === 'work' ? 0.14 : 0;
-  b.head.rotation.y = moving ? -twist : Math.sin(phase * 0.23) * 0.09;
+  let headX = run ? -0.08 : anim === 'work' ? 0.14 : 0;
+  let headY = moving ? -twist : Math.sin(phase * 0.23) * 0.09;
+  if (typing) {
+    // Glance between keyboard and monitor with subtle head nods.
+    headX = 0.11 + Math.sin(phase * 1.35) * 0.035;
+    headY = Math.sin(phase * 0.42) * 0.16 + Math.sin(phase * 1.1) * 0.025;
+  } else if (tapping) {
+    headX = 0.1 + Math.sin(phase * 1.5) * 0.045;
+    headY = Math.sin(phase * 0.55) * 0.08;
+  } else if (eating) {
+    headX = 0.08 + Math.sin(phase * 2.7) * 0.055;
+    headY = Math.sin(phase * 0.31) * 0.07;
+  }
+  b.head.rotation.x += (headX - b.head.rotation.x) * k;
+  b.head.rotation.y += (headY - b.head.rotation.y) * k;
 
   return moving ? bob : breathe * 0.5;
 }

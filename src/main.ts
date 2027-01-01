@@ -246,6 +246,10 @@ function bootstrap(): void {
     onClaimEmergencyRestock: () => {
       void handleEmergencyRestock();
     },
+    onBuyOwnerUpgrade: (id) => {
+      store.buyOwnerUpgrade(id);
+      refreshInsight();
+    },
   });
 
   registerModal = new CashRegisterModal(app, {

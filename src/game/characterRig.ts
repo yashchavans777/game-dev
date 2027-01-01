@@ -40,6 +40,8 @@ export interface CharacterRigOptions {
   chefCap?: boolean;
   badgeColor?: string;
   blazer?: boolean;
+  /** Enables seated typing hand motion even without a blazer (e.g. Order Manager). */
+  typing?: boolean;
   glbUrl?: string | null;
 }
 
@@ -487,7 +489,19 @@ export class CharacterRig {
 
     const anim = this.currentAnim;
     const speed =
-      anim === 'run' ? 12.5 : anim === 'walk' ? 7.8 : anim === 'work' ? 6.5 : 2.2;
+      anim === 'run'
+        ? 12.5
+        : anim === 'walk'
+          ? 7.8
+          : anim === 'work'
+            ? 6.5
+            : anim === 'type'
+              ? 6.8
+              : anim === 'tap'
+                ? 7.6
+                : anim === 'eat'
+                  ? 4.1
+                  : 2.2;
     this.phase += dt * speed;
     const bob = poseCharacter(
       this.body,

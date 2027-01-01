@@ -160,16 +160,39 @@ function createChair(seatY: number, backH: number, fabric: THREE.Material): THRE
   return c;
 }
 
-/** Keyboard with key rows, mouse and mat, centred on the origin at desk surface height. */
+/** Keyboard with individual keycaps, mouse + pad, centred on the origin at desk surface height. */
 function createDeskSet(): THREE.Group {
   const lib = createCafeMaterialLibrary();
   const s = new THREE.Group();
   const keys = std(0x94a3b8, 0.5);
-  add(s, slab(0.9, 0.008, 0.32, 0.04, 0.002), std(0x1f2937, 0.9), [0.07, 0.004, 0]);
-  add(s, slab(0.52, 0.025, 0.19, 0.02, 0.005), lib.darkMetal, [-0.05, 0.022, 0]);
-  const row = box(0.46, 0.008, 0.028);
-  for (let i = 0; i < 4; i += 1) add(s, row, keys, [-0.05, 0.038, -0.058 + i * 0.039]);
-  add(s, new THREE.CapsuleGeometry(0.035, 0.04, 4, 10), lib.darkMetal, [0.36, 0.025, 0], [Math.PI / 2, 0, 0]);
+  add(s, slab(0.94, 0.008, 0.35, 0.04, 0.002), std(0x1f2937, 0.9), [0.06, 0.004, 0]);
+  add(s, slab(0.56, 0.028, 0.21, 0.02, 0.005), lib.darkMetal, [-0.06, 0.024, 0]);
+  // Instanced keycaps keep the detailed keyboard to a single draw call per desk.
+  const keyGeom = new THREE.BoxGeometry(0.028, 0.008, 0.03);
+  const keyCount = 5 * 12;
+  const keyMesh = new THREE.InstancedMesh(keyGeom, keys, keyCount);
+  const dummy = new THREE.Object3D();
+  let idx = 0;
+  for (let row = 0; row < 5; row += 1) {
+    for (let col = 0; col < 12; col += 1) {
+      const wide = row === 4 && col >= 4 && col <= 7;
+      dummy.position.set(-0.31 + col * 0.045, 0.043, -0.075 + row * 0.036);
+      dummy.scale.set(wide ? 2.2 : 1, 1, 1);
+      dummy.updateMatrix();
+      keyMesh.setMatrixAt(idx, dummy.matrix);
+      idx += 1;
+    }
+  }
+  keyMesh.instanceMatrix.needsUpdate = true;
+  keyMesh.castShadow = false;
+  keyMesh.receiveShadow = true;
+  s.add(keyMesh);
+  // Wrist rest
+  add(s, slab(0.54, 0.012, 0.065, 0.025, 0.004), std(0x334155, 0.8), [-0.06, 0.012, 0.145]);
+  // Mouse pad + optical mouse with scroll wheel
+  add(s, slab(0.36, 0.006, 0.28, 0.03, 0.002), std(0x0f172a, 0.82), [0.47, 0.004, 0.0]);
+  add(s, new THREE.CapsuleGeometry(0.044, 0.075, 4, 10), lib.darkMetal, [0.47, 0.036, 0.0], [Math.PI / 2, 0, 0]);
+  add(s, box(0.014, 0.006, 0.026), keys, [0.47, 0.076, -0.015]);
   return s;
 }
 
@@ -183,19 +206,85 @@ export function createDetailedExecDesk(floorY: number): THREE.Group {
   add(g, leg, lib.darkMetal, [1.2, 0.37, 0]);
   add(g, box(2.26, 0.56, 0.05), lib.woodTable, [0, 0.45, 0.48]);
   add(g, box(2.26, 0.025, 0.012), std(0xc9a227, 0.3, 0.9), [0, 0.62, 0.511]);
+  // Modesty panel on the sitter side plus cable grommet
+  add(g, box(2.1, 0.38, 0.04), lib.woodTable, [0, 0.48, -0.48]);
+  add(g, cyl(0.055, 0.055, 0.012, 18), lib.darkMetal, [-0.9, 0.866, -0.42]);
 
-  add(g, slab(0.34, 0.025, 0.22), lib.darkMetal, [0, 0.872, -0.24]);
-  add(g, box(0.07, 0.3, 0.04), lib.brushedSteel, [0, 1.02, -0.23], [0.12, 0, 0]);
-  add(g, box(1.14, 0.64, 0.045), lib.darkMetal, [0, 1.34, -0.18]);
-  add(g, new THREE.PlaneGeometry(1.1, 0.6), new THREE.MeshBasicMaterial({ map: createPcScreenTexture() }), [0, 1.34, -0.155]);
+  // Step 18A: workstation gear is oriented for the owner seated on the
+  // north/back side of the desk (chair at -Z), facing south toward the PC.
+  const work = new THREE.Group();
+  work.rotation.y = Math.PI;
+  g.add(work);
+
+  // Dual-monitor stand: base, riser, crossbar, ultrawide main + angled secondary screen
+  add(work, slab(0.46, 0.03, 0.26, 0.05, 0.008), lib.darkMetal, [0, 0.872, -0.24]);
+  add(work, box(0.08, 0.34, 0.055), lib.brushedSteel, [0, 1.03, -0.25], [0.08, 0, 0]);
+  add(work, box(1.52, 0.045, 0.05), lib.darkMetal, [0, 1.16, -0.2]);
+  // Ultrawide curved-look main display (two angled wings + center)
+  const screenMat = new THREE.MeshBasicMaterial({ map: createPcScreenTexture() });
+  const mainFrame = add(work, box(1.56, 0.62, 0.045), lib.darkMetal, [0, 1.38, -0.19]);
+  mainFrame.userData.pcClickTarget = true;
+  const mainScreen = add(work, new THREE.PlaneGeometry(1.5, 0.56), screenMat, [0, 1.38, -0.164]);
+  mainScreen.userData.pcClickTarget = true;
+  const wingMat = new THREE.MeshBasicMaterial({ color: 0x0b2135 });
+  for (const side of [-1, 1]) {
+    const wing = add(work, box(0.3, 0.58, 0.04), lib.darkMetal, [side * 0.79, 1.38, -0.13], [0, side * 0.42, 0]);
+    wing.userData.pcClickTarget = true;
+    const wingScreen = add(
+      g,
+      new THREE.PlaneGeometry(0.26, 0.52),
+      wingMat,
+      [side * 0.79, 1.38, -0.106],
+      [0, side * 0.42, 0],
+    );
+    wingScreen.userData.pcClickTarget = true;
+  }
+  // Secondary angled monitor on the left for spreadsheets / tickets
+  const sideFrame = add(work, box(0.66, 0.46, 0.04), lib.darkMetal, [-1.08, 1.3, -0.04], [0, 0.52, 0]);
+  sideFrame.userData.pcClickTarget = true;
+  const sideScreen = add(
+    g,
+    new THREE.PlaneGeometry(0.6, 0.4),
+    new THREE.MeshBasicMaterial({ color: 0x123a52 }),
+    [-1.064, 1.3, -0.016],
+    [0, 0.52, 0],
+  );
+  sideScreen.userData.pcClickTarget = true;
+  add(work, box(0.06, 0.22, 0.045), lib.brushedSteel, [-1.04, 1.06, -0.1]);
+
   const set = createDeskSet();
-  set.position.set(0, 0.861, 0.22);
-  g.add(set);
+  set.position.set(0, 0.861, 0.3);
+  work.add(set);
+
+  // Detailed PC tower with glass side, RGB intake fans and front I/O
+  const tower = new THREE.Group();
+  tower.position.set(1.08, 0.86, -0.02);
+  const towerBody = add(tower, box(0.26, 0.56, 0.48), lib.darkMetal, [0, 0.28, 0]);
+  towerBody.userData.pcClickTarget = true;
+  add(tower, box(0.006, 0.48, 0.4), std(0x0f172a, 0.2, 0.4), [-0.132, 0.3, 0]);
+  const fanGlow = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const fanRing = new THREE.TorusGeometry(0.07, 0.012, 6, 16);
+  for (const fz of [-0.12, 0.04, 0.16]) {
+    add(tower, fanRing, fanGlow, [-0.136, 0.36, fz], [0, Math.PI / 2, 0]);
+  }
+  if (towerBody instanceof THREE.Mesh) towerBody.castShadow = true;
+  add(tower, box(0.2, 0.02, 0.012), std(0x94a3b8, 0.4), [0, 0.52, 0.242]);
+  add(tower, new THREE.CylinderGeometry(0.012, 0.012, 0.012, 12), fanGlow, [0.07, 0.4, 0.242], [Math.PI / 2, 0, 0]);
+  add(tower, new THREE.CylinderGeometry(0.012, 0.012, 0.012, 12), std(0x34d399, 0.4), [0.03, 0.4, 0.242], [Math.PI / 2, 0, 0]);
+  work.add(tower);
+
+  // Architect desk lamp with warm shade
+  add(work, cyl(0.095, 0.11, 0.025, 16), lib.darkMetal, [-1.12, 0.874, 0.32]);
+  add(work, box(0.032, 0.34, 0.032), lib.brushedSteel, [-1.12, 1.03, 0.32], [0.0, 0, -0.22]);
+  add(work, box(0.032, 0.22, 0.032), lib.brushedSteel, [-0.98, 1.17, 0.3], [0, 0, 1.0]);
+  const shade = add(work, new THREE.ConeGeometry(0.13, 0.16, 16, 1, true), lib.darkMetal, [-0.86, 1.18, 0.28]);
+  shade.rotation.z = 0.5;
+  add(work, new THREE.SphereGeometry(0.04, 10, 8), new THREE.MeshBasicMaterial({ color: 0xffe4a3 }), [-0.86, 1.17, 0.28]);
 
   const mug = std(0xf1f5f9, 0.3);
-  add(g, cyl(0.055, 0.048, 0.12), mug, [0.78, 0.92, 0.18]);
-  add(g, new THREE.TorusGeometry(0.032, 0.009, 6, 12), mug, [0.84, 0.92, 0.18]);
-  add(g, cyl(0.048, 0.048, 0.004), std(0x3b2316, 0.25), [0.78, 0.981, 0.18]);
+  add(work, cyl(0.055, 0.048, 0.12), mug, [0.78, 0.92, 0.26]);
+  add(work, new THREE.TorusGeometry(0.032, 0.009, 6, 12), mug, [0.84, 0.92, 0.26]);
+  add(work, cyl(0.048, 0.048, 0.004), std(0x3b2316, 0.25), [0.78, 0.981, 0.26]);
 
   const chair = createChair(0.52, 0.72, lib.fabricChair(0x2f241d));
   chair.position.set(0, 0, -0.98);
@@ -222,6 +311,56 @@ export function createDetailedWorkerDesk(x: number, floorY: number, z: number, f
   set.position.set(0, 0.806, 0.42);
   g.add(set);
   g.add(createChair(0.46, 0.5, lib.fabricChair(0x334155)));
+  return g;
+}
+
+/** Step 18A: dedicated cashier station (POS + drawer + stool) at the front counter. */
+export function createDetailedCashierStation(): THREE.Group {
+  const lib = createCafeMaterialLibrary();
+  const g = new THREE.Group();
+  const x = ZONES.cashierDesk.x;
+  const z = ZONES.cashierDesk.z;
+  const cream = std(0xf8fafc, 0.35);
+  const ui = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+  const uiGreen = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+
+  // Cash drawer built into the counter back (cashier side) with handle + keyhole
+  add(g, slab(0.7, 0.22, 0.09, 0.03, 0.012), std(0x334155, 0.35, 0.25), [x, 0.74, z - 0.16]);
+  add(g, box(0.32, 0.035, 0.035), lib.brushedSteel, [x, 0.74, z - 0.21]);
+  add(g, cyl(0.028, 0.028, 0.02, 12), lib.brushedSteel, [x, 0.74, z - 0.215], [Math.PI / 2, 0, 0]);
+  // Cash tray / bill slots under the drawer lip
+  add(g, box(0.62, 0.012, 0.05), std(0x0f172a, 0.6), [x, 0.635, z - 0.15]);
+
+  // POS terminal on counter top, angled toward the cashier (faces -Z)
+  add(g, slab(0.34, 0.045, 0.24, 0.03, 0.006), lib.darkMetal, [x, 1.14, z + 0.02]);
+  add(g, cyl(0.028, 0.04, 0.2, 12), lib.brushedSteel, [x, 1.25, z + 0.02]);
+  const screen = new THREE.Group();
+  screen.position.set(x, 1.43, z - 0.02);
+  screen.rotation.y = Math.PI;
+  screen.rotation.x = 0.2;
+  add(screen, slab(0.54, 0.36, 0.035, 0.03, 0.01), lib.darkMetal, [0, 0, 0]);
+  add(screen, new THREE.PlaneGeometry(0.48, 0.3), new THREE.MeshBasicMaterial({ color: 0x0c4a6e }), [0, 0, 0.024]);
+  for (let i = 0; i < 6; i += 1) {
+    add(screen, new THREE.PlaneGeometry(0.12, 0.075), i === 0 ? uiGreen : ui, [-0.155 + (i % 3) * 0.155, 0.068 - Math.floor(i / 3) * 0.13, 0.027]);
+  }
+  g.add(screen);
+
+  // Receipt printer, card reader, and service bell
+  add(g, slab(0.24, 0.14, 0.24, 0.035, 0.008), lib.darkMetal, [x + 0.52, 1.19, z + 0.05]);
+  add(g, box(0.17, 0.008, 0.024), cream, [x + 0.52, 1.265, z + 0.05]);
+  add(g, box(0.13, 0.09, 0.004), cream, [x + 0.52, 1.3, z + 0.05], [-0.2, 0, 0]);
+  add(g, slab(0.16, 0.05, 0.24, 0.025, 0.006), lib.darkMetal, [x + 0.34, 1.145, z + 0.25]);
+  add(g, box(0.11, 0.004, 0.1), ui, [x + 0.34, 1.172, z + 0.24]);
+  add(g, cyl(0.075, 0.09, 0.045, 16), lib.brushedSteel, [x - 0.42, 1.145, z + 0.16]);
+  add(g, new THREE.SphereGeometry(0.028, 10, 8), std(0xfef3c7, 0.25, 0.3), [x - 0.42, 1.185, z + 0.16]);
+
+  // Tall cashier stool/chair behind the counter, facing +Z toward the POS
+  const stool = createChair(0.66, 0.28, lib.fabricChair(0x1e3a5f));
+  stool.position.set(ZONES.cashierSeat.x, 0, ZONES.cashierSeat.z);
+  g.add(stool);
+
+  // Small station mat on the counter
+  add(g, slab(1.18, 0.008, 0.56, 0.04, 0.002), std(0x1e293b, 0.88), [x, 1.126, z + 0.12]);
   return g;
 }
 

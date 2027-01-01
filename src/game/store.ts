@@ -15,6 +15,9 @@ import {
   MENU_DRINKS,
   OFFICE_DESK_SPOTS,
   OFFICE_WORKER_CATALOG,
+  OWNER_UPGRADE_BONUS_PER_LEVEL,
+  OWNER_UPGRADE_COSTS,
+  OWNER_UPGRADE_MAX_LEVEL,
   REGISTER_SPOT,
   REWARD_BOOST_COOLDOWN_AFTER_SEC,
   REWARD_BOOST_DURATION_SEC,
@@ -26,6 +29,8 @@ import {
   SERVING_TRAY_CAPACITIES,
   SERVING_TRAY_MAX_LEVEL,
   SERVING_TRAY_UPGRADE_COSTS,
+  SHIFT_END_MINUTES,
+  WORLD,
   ZONES,
   type ComboTierDef,
 } from './constants.ts';
@@ -69,6 +74,8 @@ import type {
   OfficeWorker,
   OfficeWorkerTier,
   OrderTicketType,
+  OwnerUpgradeId,
+  OwnerUpgradeInfo,
   PendingCheckout,
   PersistedCafeData,
   SeatRuntime,
@@ -92,6 +99,100 @@ const PERFECT_READY_FRACTION = 0.6;
 const PERFECT_TIP_BONUS_RATE = 0.25;
 const PERFECT_BONUS_XP = 5;
 const MAX_PENDING_CHECKOUTS = 32;
+
+interface CommuteWaypoint {
+  x: number;
+  z: number;
+  y?: number;
+}
+
+/** Step 18A: front-door routes for morning arrivals and 6:00 PM walk-home. */
+const STAFF_ARRIVE_ROUTES: Record<CafeStaffRole, readonly CommuteWaypoint[]> = {
+  orderManager: [
+    { x: 0, z: 9.35 },
+    { x: 0.7, z: 6.6 },
+    { x: 3.0, z: -0.2 },
+    { x: 2.9, z: -3.35 },
+    { x: ZONES.counterBehind.x, z: ZONES.counterBehind.z },
+  ],
+  cook: [
+    { x: -0.5, z: 9.35 },
+    { x: 0.7, z: 6.7 },
+    { x: 3.0, z: -0.2 },
+    { x: 2.9, z: -3.35 },
+    { x: ZONES.espressoStation.x, z: ZONES.espressoStation.z },
+  ],
+  waiter: [
+    { x: 0.2, z: 9.35 },
+    { x: 0.2, z: 5.4 },
+    { x: -1.8, z: 0.7 },
+  ],
+  cleaner: [
+    { x: 0.9, z: 9.35 },
+    { x: 2.4, z: 7.6 },
+    { x: ZONES.cleanerHome.x, z: ZONES.cleanerHome.z },
+  ],
+};
+
+const STAFF_LEAVE_ROUTES: Record<CafeStaffRole, readonly CommuteWaypoint[]> = {
+  orderManager: [
+    { x: 2.9, z: -3.35 },
+    { x: 3.0, z: -0.2 },
+    { x: 0.7, z: 6.7 },
+    { x: 0, z: 9.35 },
+    { x: -1.8, z: 12.1 },
+    { x: -8.5, z: 12.1 },
+  ],
+  cook: [
+    { x: 2.9, z: -3.35 },
+    { x: 3.0, z: -0.2 },
+    { x: 0.7, z: 6.7 },
+    { x: 0, z: 9.35 },
+    { x: -1.4, z: 12.55 },
+    { x: -10.5, z: 12.55 },
+  ],
+  waiter: [
+    { x: 0.4, z: 5.2 },
+    { x: 0.1, z: 9.35 },
+    { x: -0.9, z: 12.7 },
+    { x: -9.5, z: 12.7 },
+  ],
+  cleaner: [
+    { x: 2.2, z: 7.4 },
+    { x: 0.7, z: 9.35 },
+    { x: 2.2, z: 12.7 },
+    { x: 10.5, z: 12.7 },
+  ],
+};
+
+/** Step 18A: morning sidewalk spawn points just outside the front door. */
+const STAFF_SPAWN_POINTS: Record<CafeStaffRole, CommuteWaypoint> = {
+  orderManager: { x: -2.6, z: 12.05 },
+  cook: { x: 2.7, z: 12.05 },
+  waiter: { x: -1.2, z: 12.35 },
+  cleaner: { x: 1.7, z: 12.45 },
+};
+
+/** Office commuters climb the west staircase; final desk is dynamic per worker. */
+const OFFICE_ARRIVE_ROUTE: readonly CommuteWaypoint[] = [
+  { x: 0, y: 0, z: 12.2 },
+  { x: 0, y: 0, z: 9.35 },
+  { x: 0, y: 0, z: 8.3 },
+  { x: -8.1, y: 0, z: 3.2 },
+  { x: -8.1, y: 0, z: WORLD.stairStartZ },
+  { x: -8.1, y: WORLD.floor2Y, z: WORLD.stairEndZ },
+  { x: -6.45, y: WORLD.floor2Y, z: -4.95 },
+];
+
+const OFFICE_LEAVE_ROUTE: readonly CommuteWaypoint[] = [
+  { x: -6.45, y: WORLD.floor2Y, z: -4.95 },
+  { x: -8.1, y: WORLD.floor2Y, z: WORLD.stairEndZ },
+  { x: -8.1, y: 0, z: WORLD.stairStartZ },
+  { x: -8.1, y: 0, z: 3.2 },
+  { x: 0, y: 0, z: 8.3 },
+  { x: 0, y: 0, z: 9.35 },
+  { x: 0, y: 0, z: 12.25 },
+];
 
 interface PendingBillInfo {
   orderLabel: string;
@@ -460,6 +561,10 @@ export class CafeStore {
   private speedBoostCooldownUntil = 0;
   private cashBonusCooldownUntil = 0;
   private emergencyRestockCooldownUntil = 0;
+  /** Step 18A: Owner Skills persisted levels (1..5). */
+  public ownerSpeedLevel = 1;
+  public ownerWorkLevel = 1;
+  private shiftEndTriggered = false;
   private ratingPenalty = 0;
   private prepRackCursor = 0;
   private dayStats = {
@@ -561,6 +666,9 @@ export class CafeStore {
     this.prompt = null;
     this.playerFloor = 1;
     this.toast = null;
+    this.ownerSpeedLevel = 1;
+    this.ownerWorkLevel = 1;
+    this.shiftEndTriggered = false;
     this.hasSavedRun = false;
     this.initFreshCollections();
   }
@@ -574,10 +682,7 @@ export class CafeStore {
     }
     if (wasPlaying) {
       this.phase = 'playing';
-      this.spawnTimer = 1.2;
-      if (this.customers.length === 0) {
-        this.trySpawnCustomer();
-      }
+      this.spawnTimer = 1.0;
     }
     this.notify();
   }
@@ -632,6 +737,8 @@ export class CafeStore {
         targetZ: home.z,
         anim: 'idle',
         workTimer: 0,
+        shiftPhase: 'off',
+        routeStep: 0,
       };
     });
 
@@ -668,6 +775,9 @@ export class CafeStore {
     this.speedBoostCooldownUntil = 0;
     this.cashBonusCooldownUntil = 0;
     this.emergencyRestockCooldownUntil = 0;
+    this.ownerSpeedLevel = 1;
+    this.ownerWorkLevel = 1;
+    this.shiftEndTriggered = false;
     this.ratingPenalty = 0;
     this.resetDayStats();
     this.officeWorkers = [];
@@ -1299,6 +1409,104 @@ export class CafeStore {
     return this.speedBoostTimer > 0 ? REWARD_BOOST_MULTIPLIER : 1;
   }
 
+  // ---- Step 18A: Owner Skills (Walk/Run Speed & Work/Action Speed) ----
+
+  public getOwnerSpeedLevel(): number {
+    return clamp(Math.floor(this.ownerSpeedLevel), 1, OWNER_UPGRADE_MAX_LEVEL);
+  }
+
+  public getOwnerWorkLevel(): number {
+    return clamp(Math.floor(this.ownerWorkLevel), 1, OWNER_UPGRADE_MAX_LEVEL);
+  }
+
+  public getOwnerSpeedMultiplier(): number {
+    return Number(
+      (1 + (this.getOwnerSpeedLevel() - 1) * OWNER_UPGRADE_BONUS_PER_LEVEL).toFixed(2),
+    );
+  }
+
+  public getOwnerWorkSpeedMultiplier(): number {
+    return Number(
+      (1 + (this.getOwnerWorkLevel() - 1) * OWNER_UPGRADE_BONUS_PER_LEVEL).toFixed(2),
+    );
+  }
+
+  private buildOwnerUpgradeInfo(id: OwnerUpgradeId): OwnerUpgradeInfo {
+    const isSpeed = id === 'speed';
+    const level = isSpeed ? this.getOwnerSpeedLevel() : this.getOwnerWorkLevel();
+    const maxLevel = OWNER_UPGRADE_MAX_LEVEL;
+    const costs = OWNER_UPGRADE_COSTS[id];
+    const isMaxed = level >= maxLevel;
+    const nextLevel = isMaxed ? null : level + 1;
+    const nextCost = nextLevel !== null ? (costs[level - 1] ?? null) : null;
+    const bonusPct = Math.round((level - 1) * OWNER_UPGRADE_BONUS_PER_LEVEL * 100);
+    const nextBonusPct =
+      nextLevel !== null
+        ? Math.round((nextLevel - 1) * OWNER_UPGRADE_BONUS_PER_LEVEL * 100)
+        : null;
+    return {
+      id,
+      label: isSpeed ? 'Walk & Run Speed' : 'Work & Action Speed',
+      description: isSpeed
+        ? 'Move faster around the café and on deliveries. Every level boosts walk and sprint speed.'
+        : 'Speeds up brewing, cooking & flipping, cleaning, restocking, and serving actions.',
+      level,
+      maxLevel,
+      bonusPct,
+      nextLevel,
+      nextBonusPct,
+      nextCost,
+      isMaxed,
+      canAfford: nextCost !== null && this.cash >= nextCost,
+    };
+  }
+
+  public getOwnerSpeedUpgradeInfo(): OwnerUpgradeInfo {
+    return this.buildOwnerUpgradeInfo('speed');
+  }
+
+  public getOwnerWorkUpgradeInfo(): OwnerUpgradeInfo {
+    return this.buildOwnerUpgradeInfo('work');
+  }
+
+  public buyOwnerUpgrade(id: OwnerUpgradeId): boolean {
+    if (this.phase !== 'playing' || this.daySummary !== null) return false;
+    const info = this.buildOwnerUpgradeInfo(id);
+    if (info.isMaxed || info.nextCost === null) {
+      soundManager.playError();
+      this.pushToast(`${info.label} is already maxed at Lv. ${info.maxLevel}.`, 'info');
+      return false;
+    }
+    if (this.cash < info.nextCost) {
+      soundManager.playError();
+      this.pushToast(
+        `Need $${info.nextCost.toLocaleString()} for ${info.label} Lv. ${info.nextLevel}.`,
+        'warn',
+      );
+      return false;
+    }
+    this.cash -= info.nextCost;
+    if (id === 'speed') {
+      this.ownerSpeedLevel = clamp(this.getOwnerSpeedLevel() + 1, 1, OWNER_UPGRADE_MAX_LEVEL);
+    } else {
+      this.ownerWorkLevel = clamp(this.getOwnerWorkLevel() + 1, 1, OWNER_UPGRADE_MAX_LEVEL);
+    }
+    const updated = this.buildOwnerUpgradeInfo(id);
+    soundManager.playLevelUp();
+    this.emitFeedback({
+      text: `${id === 'speed' ? 'SPEED' : 'WORK'} LV.${updated.level}!`,
+      tone: 'level',
+      target: { kind: 'player' },
+    });
+    this.pushToast(
+      `${updated.label} Lv. ${updated.level}! +${updated.bonusPct}% ${id === 'speed' ? 'movement speed' : 'work speed'}.`,
+      'success',
+    );
+    this.save();
+    this.notify();
+    return true;
+  }
+
   public getSpeedBoostRemainingSec(): number {
     return Math.max(0, this.speedBoostTimer);
   }
@@ -1484,6 +1692,9 @@ export class CafeStore {
       this.questOfficePcOpened = 0;
       this.questInventoryBought = 0;
       this.questDaysCompleted = 0;
+      this.ownerSpeedLevel = 1;
+      this.ownerWorkLevel = 1;
+      this.shiftEndTriggered = false;
       this.inventory = {
         cups: 28,
         coffeePowder: 24,
@@ -1502,10 +1713,13 @@ export class CafeStore {
     this.gender = gender;
     this.phase = 'playing';
     this.hasSavedRun = true;
-    this.spawnTimer = 1.2;
+    this.spawnTimer = 1.0;
 
-    if (this.customers.length === 0) {
-      this.trySpawnCustomer();
+    // Step 18A: hired workers walk in from the street sidewalk before the first guest.
+    if (this.clockMinutes < SHIFT_END_MINUTES) {
+      this.beginShiftCommute();
+    } else {
+      this.shiftEndTriggered = true;
     }
 
     this.pushToast(`Welcome to ${this.cafeName}! Try the fryer & grill behind the bar.`, 'success');
@@ -1699,6 +1913,14 @@ export class CafeStore {
     this.cash -= member.hireCost;
     member.hired = true;
     member.active = true;
+    const home = this.getStaffHome(role);
+    member.x = home.x;
+    member.z = home.z;
+    member.yaw = home.yaw;
+    member.shiftPhase = this.clockMinutes >= SHIFT_END_MINUTES ? 'off' : 'working';
+    member.routeStep = 0;
+    member.anim = role === 'orderManager' ? 'tap' : 'idle';
+    member.workTimer = 0;
     soundManager.playCash();
     this.pushToast(`Hired ${member.name} (${member.roleLabel}).`, 'success');
     this.checkQuestProgress();
@@ -1713,6 +1935,16 @@ export class CafeStore {
     member.active = !member.active;
     if (!member.active) {
       member.anim = 'idle';
+      if (member.shiftPhase === 'arriving' || member.shiftPhase === 'leaving') {
+        member.shiftPhase = 'off';
+      }
+    } else if (member.shiftPhase === 'off' && this.clockMinutes < SHIFT_END_MINUTES) {
+      const home = this.getStaffHome(role);
+      member.x = home.x;
+      member.z = home.z;
+      member.yaw = home.yaw;
+      member.anim = role === 'orderManager' ? 'tap' : 'idle';
+      member.shiftPhase = 'working';
     }
     soundManager.playClick();
     this.pushToast(
@@ -1782,6 +2014,13 @@ export class CafeStore {
       suitHex: def.suitHex,
       accentHex: def.accentHex,
       gender: def.gender,
+      x: freeSpot.x,
+      y: WORLD.floor2Y,
+      z: freeSpot.z,
+      yaw: freeSpot.facingYaw,
+      anim: this.clockMinutes >= SHIFT_END_MINUTES ? 'idle' : 'type',
+      shiftPhase: this.clockMinutes >= SHIFT_END_MINUTES ? 'gone' : 'working',
+      routeStep: 0,
     };
     this.officeWorkers.push(worker);
     soundManager.playCash();
@@ -1883,7 +2122,10 @@ export class CafeStore {
 
     const brewing = this.orders.find((o) => o.status === 'brewing');
     if (brewing) {
-      brewing.brewProgress = Math.min(1, brewing.brewProgress + 0.55);
+      brewing.brewProgress = Math.min(
+        1,
+        brewing.brewProgress + 0.55 * this.getOwnerWorkSpeedMultiplier(),
+      );
       this.brewingFlashTimer = 0.7;
       if (brewing.brewProgress >= 1) {
         brewing.status = 'ready';
@@ -2630,6 +2872,7 @@ export class CafeStore {
       s.occupiedBy = null;
     });
     this.spawnTimer = 1.4;
+    this.beginShiftCommute();
     this.pushToast(`Day ${String(this.dayNumber).padStart(2, '0')} open! Fresh morning shift.`, 'success');
     this.save();
     this.notify();
@@ -2763,8 +3006,14 @@ export class CafeStore {
       this.endDayNow();
       return;
     }
+    // Step 18A: café staff + upstairs office workers clock out at 6:00 PM and
+    // walk home while the storefront can still serve until 10:00 PM close.
+    if (!this.shiftEndTriggered && this.clockMinutes >= SHIFT_END_MINUTES) {
+      this.beginShiftEnd();
+    }
 
     const boostMultiplier = this.getSpeedBoostMultiplier();
+    const workMult = this.getOwnerWorkSpeedMultiplier();
     if (this.speedBoostTimer > 0) {
       this.speedBoostTimer = Math.max(0, this.speedBoostTimer - dt);
     }
@@ -2776,7 +3025,7 @@ export class CafeStore {
         this.breakCombo('expired', { kind: 'player' });
       }
     }
-    this.updateCookingSlots(dt, boostMultiplier);
+    this.updateCookingSlots(dt, boostMultiplier * workMult);
 
     // Dirty table penalty drifts cleanliness gently downward
     const dirtyCount = this.seats.filter((s) => s.isDirty).length;
@@ -2800,8 +3049,14 @@ export class CafeStore {
       }
     }
 
-    // Spawner scaled by popularity
-    this.spawnTimer -= dt;
+    // Spawner scaled by popularity. Step 18A holds the first guest until the
+    // morning commuters have reached their stations.
+    const commutersArriving = this.hasArrivingCommuters();
+    if (commutersArriving) {
+      this.spawnTimer = Math.max(this.spawnTimer, 0.6);
+    } else {
+      this.spawnTimer -= dt;
+    }
     if (this.spawnTimer <= 0) {
       this.trySpawnCustomer();
       const pop = this.getPopularity();
@@ -2809,7 +3064,8 @@ export class CafeStore {
     }
 
     // Keep coffee machines progressing orders once started
-    const brewRate = (0.22 + (this.inventory.coffeeMachines - 1) * 0.14) * boostMultiplier;
+    const brewRate =
+      (0.22 + (this.inventory.coffeeMachines - 1) * 0.14) * boostMultiplier * workMult;
     for (const order of this.orders) {
       if (order.status === 'brewing') {
         order.brewProgress = Math.min(1, order.brewProgress + brewRate * dt);
@@ -2827,6 +3083,7 @@ export class CafeStore {
 
     this.updateCustomers(dt);
     this.updateCafeStaff(dt);
+    this.updateOfficeWorkers(dt);
     this.updateCheckoutStaff(dt);
     this.updateEspressoDisplay();
     this.updateWarningTicks(dt);
@@ -2969,7 +3226,7 @@ export class CafeStore {
           );
         }
       } else if (c.state === 'drinking') {
-        c.anim = 'sit';
+        c.anim = 'eat';
         c.stateTimer -= dt;
         if (c.stateTimer <= 0) {
           this.enqueueCheckoutForCustomer(c);
@@ -2998,9 +3255,114 @@ export class CafeStore {
     }
   }
 
-  private updateCafeStaff(dt: number): void {
+  private hasArrivingCommuters(): boolean {
     for (const member of this.cafeStaff) {
-      if (!member.hired || !member.active) continue;
+      if (member.hired && member.active && member.shiftPhase === 'arriving') return true;
+    }
+    for (const worker of this.officeWorkers) {
+      if (worker.shiftPhase === 'arriving') return true;
+    }
+    return false;
+  }
+
+  /** Step 18A: every hired on-duty worker starts the day on the street sidewalk and walks in. */
+  private beginShiftCommute(): void {
+    this.shiftEndTriggered = false;
+    for (const member of this.cafeStaff) {
+      if (member.hired && member.active) {
+        const spawn = STAFF_SPAWN_POINTS[member.id];
+        member.x = spawn.x;
+        member.z = spawn.z;
+        member.yaw = Math.PI;
+        member.targetX = spawn.x;
+        member.targetZ = spawn.z;
+        member.anim = 'walk';
+        member.workTimer = 0;
+        member.routeStep = 0;
+        member.shiftPhase = 'arriving';
+      } else {
+        member.shiftPhase = 'off';
+        member.anim = 'idle';
+        member.workTimer = 0;
+      }
+    }
+    for (const worker of this.officeWorkers) {
+      worker.x = 0.5 + worker.deskIndex * 0.42;
+      worker.y = 0;
+      worker.z = 12.45 + worker.deskIndex * 0.18;
+      worker.yaw = Math.PI;
+      worker.anim = 'walk';
+      worker.routeStep = 0;
+      worker.shiftPhase = 'arriving';
+    }
+  }
+
+  /** Step 18A: 6:00 PM — everyone stands up and walks down/out along the sidewalk home. */
+  private beginShiftEnd(): void {
+    this.shiftEndTriggered = true;
+    for (const member of this.cafeStaff) {
+      if (member.hired && member.active && member.shiftPhase !== 'gone') {
+        member.shiftPhase = 'leaving';
+        member.routeStep = 0;
+        member.workTimer = 0;
+        member.anim = 'walk';
+      }
+    }
+    for (const worker of this.officeWorkers) {
+      if (worker.shiftPhase !== 'gone') {
+        worker.shiftPhase = 'leaving';
+        worker.routeStep = 0;
+        worker.anim = 'walk';
+      }
+    }
+  }
+
+  private updateCafeStaff(dt: number): void {
+    const workMult = this.getOwnerWorkSpeedMultiplier();
+    for (const member of this.cafeStaff) {
+      if (!member.hired) continue;
+      if (!member.active) {
+        member.anim = 'idle';
+        continue;
+      }
+
+      if (member.shiftPhase === 'arriving' || member.shiftPhase === 'leaving') {
+        const route =
+          member.shiftPhase === 'arriving'
+            ? STAFF_ARRIVE_ROUTES[member.id]
+            : STAFF_LEAVE_ROUTES[member.id];
+        const wp = route[member.routeStep];
+        if (wp) {
+          const speed = member.shiftPhase === 'arriving' ? 4.05 : 3.85;
+          const mv = moveToward(member.x, member.z, wp.x, wp.z, speed, dt);
+          member.x = mv.x;
+          member.z = mv.z;
+          member.yaw = mv.yaw;
+          member.anim = 'walk';
+          if (mv.arrived) {
+            member.routeStep += 1;
+          }
+        } else if (member.shiftPhase === 'arriving') {
+          const home = this.getStaffHome(member.id);
+          member.x = home.x;
+          member.z = home.z;
+          member.yaw = home.yaw;
+          member.anim = member.id === 'orderManager' ? 'tap' : 'idle';
+          member.workTimer = 0;
+          member.shiftPhase = 'working';
+        } else {
+          member.anim = 'idle';
+          member.shiftPhase = 'gone';
+        }
+        continue;
+      }
+      if (member.shiftPhase === 'gone') {
+        member.anim = 'idle';
+        continue;
+      }
+      if (member.shiftPhase === 'off') {
+        member.shiftPhase = 'working';
+      }
 
       if (member.id === 'orderManager') {
         const home = this.getStaffHome('orderManager');
@@ -3009,17 +3371,22 @@ export class CafeStore {
         member.z = mv.z;
         member.yaw = mv.arrived ? home.yaw : mv.yaw;
         const pending = this.orders.find((o) => o.status === 'needs_order');
-        if (mv.arrived && pending) {
-          member.anim = 'work';
-          member.workTimer += dt;
-          if (member.workTimer >= 1.7) {
+        if (mv.arrived) {
+          // Stationed at the POS terminal across the counter: typing/tapping + head nods.
+          member.anim = 'tap';
+          if (pending) {
+            member.workTimer += dt * workMult;
+            if (member.workTimer >= 1.7) {
+              member.workTimer = 0;
+              pending.status = 'queued';
+              const c = this.customers.find((cust) => cust.id === pending.customerId);
+              if (c) c.state = 'waiting';
+            }
+          } else {
             member.workTimer = 0;
-            pending.status = 'queued';
-            const c = this.customers.find((cust) => cust.id === pending.customerId);
-            if (c) c.state = 'waiting';
           }
         } else {
-          member.anim = mv.arrived ? 'idle' : 'walk';
+          member.anim = 'walk';
           member.workTimer = 0;
         }
       } else if (member.id === 'cook') {
@@ -3032,7 +3399,7 @@ export class CafeStore {
         const brewing = this.orders.find((o) => o.status === 'brewing' && o.orderType === 'coffee');
         if (mv.arrived && brewing) {
           member.anim = 'work';
-          brewing.brewProgress = Math.min(1, brewing.brewProgress + 0.16 * dt);
+          brewing.brewProgress = Math.min(1, brewing.brewProgress + 0.16 * dt * workMult);
         } else {
           const queued = this.orders.find((o) => o.status === 'queued' && o.orderType === 'coffee');
           if (mv.arrived && queued && this.consumeOneDrinkStock()) {
@@ -3050,7 +3417,7 @@ export class CafeStore {
           if (seatSpot) {
             const tx = seatSpot.tableX;
             const tz = seatSpot.tableZ + 0.55;
-            const mv = moveToward(member.x, member.z, tx, tz, 3.1, dt);
+            const mv = moveToward(member.x, member.z, tx, tz, 3.1 * workMult, dt);
             member.x = mv.x;
             member.z = mv.z;
             member.yaw = mv.yaw;
@@ -3078,7 +3445,7 @@ export class CafeStore {
             member.yaw = mv.yaw;
             if (mv.arrived) {
               member.anim = 'work';
-              member.workTimer += dt;
+              member.workTimer += dt * workMult;
               if (member.workTimer >= 1.8) {
                 member.workTimer = 0;
                 dirtySeat.isDirty = false;
@@ -3096,6 +3463,127 @@ export class CafeStore {
           member.yaw = mv.arrived ? home.yaw : mv.yaw;
           member.anim = mv.arrived ? 'idle' : 'walk';
           member.workTimer = 0;
+        }
+      }
+    }
+  }
+
+  private updateOfficeWorkers(dt: number): void {
+    const speed = 4.2;
+    for (const worker of this.officeWorkers) {
+      const desk = OFFICE_DESK_SPOTS[worker.deskIndex];
+      if (worker.shiftPhase === 'working') {
+        if (desk) {
+          worker.x = desk.x;
+          worker.y = WORLD.floor2Y;
+          worker.z = desk.z;
+          worker.yaw = desk.facingYaw;
+        }
+        worker.anim = 'type';
+        continue;
+      }
+      if (worker.shiftPhase === 'gone' || worker.shiftPhase === 'off') {
+        worker.anim = 'idle';
+        continue;
+      }
+
+      const isArriving = worker.shiftPhase === 'arriving';
+      let targetX = 0;
+      let targetY = 0;
+      let targetZ = 0;
+      let isDeskTarget = false;
+      let hasTarget = true;
+      if (isArriving) {
+        if (worker.routeStep < OFFICE_ARRIVE_ROUTE.length) {
+          const wp = OFFICE_ARRIVE_ROUTE[worker.routeStep]!;
+          targetX = wp.x;
+          targetY = wp.y ?? 0;
+          targetZ = wp.z;
+        } else if (desk) {
+          // Step 18A: walk via the central aisle, around the desk's side lane,
+          // then to the chair so commuters never clip through desks.
+          const extra = worker.routeStep - OFFICE_ARRIVE_ROUTE.length;
+          if (extra === 0) {
+            targetX = desk.x - 1.15;
+            targetY = WORLD.floor2Y;
+            targetZ = -4.65;
+          } else if (extra === 1) {
+            targetX = desk.x - 1.15;
+            targetY = WORLD.floor2Y;
+            targetZ = desk.z;
+          } else if (extra === 2) {
+            targetX = desk.x;
+            targetY = WORLD.floor2Y;
+            targetZ = desk.z;
+            isDeskTarget = true;
+          } else {
+            hasTarget = false;
+          }
+        } else {
+          hasTarget = false;
+        }
+      } else {
+        // Leaving: reverse the side-lane detour before walking down the stairs.
+        if (worker.routeStep < 2 && desk) {
+          if (worker.routeStep === 0) {
+            targetX = desk.x - 1.15;
+            targetY = WORLD.floor2Y;
+            targetZ = desk.z;
+          } else {
+            targetX = desk.x - 1.15;
+            targetY = WORLD.floor2Y;
+            targetZ = -4.65;
+          }
+        } else {
+          const leaveIndex = worker.routeStep - 2;
+          if (leaveIndex < OFFICE_LEAVE_ROUTE.length) {
+            const wp = OFFICE_LEAVE_ROUTE[leaveIndex]!;
+            targetX = wp.x;
+            targetY = wp.y ?? 0;
+            targetZ = wp.z;
+          } else {
+            hasTarget = false;
+          }
+        }
+      }
+      if (!hasTarget) {
+        worker.anim = 'idle';
+        worker.shiftPhase = 'gone';
+        continue;
+      }
+
+      const dx = targetX - worker.x;
+      const dz = targetZ - worker.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.08) {
+        worker.x = targetX;
+        worker.y = targetY;
+        worker.z = targetZ;
+        if (isDeskTarget) {
+          worker.shiftPhase = 'working';
+          worker.anim = 'type';
+          if (desk) worker.yaw = desk.facingYaw;
+        } else {
+          worker.routeStep += 1;
+        }
+        continue;
+      }
+      const step = Math.min(dist, speed * dt);
+      worker.x += (dx / dist) * step;
+      worker.z += (dz / dist) * step;
+      worker.y += (targetY - worker.y) * Math.min(1, step / dist);
+      worker.yaw = Math.atan2(dx, dz);
+      worker.anim = 'walk';
+      if (dist - step < 0.08) {
+        worker.x = targetX;
+        worker.y = targetY;
+        worker.z = targetZ;
+        if (isDeskTarget) {
+          worker.shiftPhase = 'working';
+          worker.anim = 'type';
+          if (desk) worker.yaw = desk.facingYaw;
+        } else {
+          worker.routeStep += 1;
         }
       }
     }
@@ -3353,7 +3841,11 @@ export class CafeStore {
       return;
     }
     const staff = this.cafeStaff.find(
-      (s) => (s.id === 'waiter' || s.id === 'orderManager') && s.hired && s.active,
+      (s) =>
+        (s.id === 'waiter' || s.id === 'orderManager') &&
+        s.hired &&
+        s.active &&
+        s.shiftPhase === 'working',
     );
     if (!staff) {
       this.checkoutStaffTimer = 0;
@@ -3462,6 +3954,10 @@ export class CafeStore {
       speedBoostRemainingSec: this.getSpeedBoostRemainingSec(),
       speedBoostCooldownRemainingSec: this.getSpeedBoostCooldownRemainingSec(),
       cashBonusCooldownRemainingSec: this.getCashBonusCooldownRemainingSec(),
+      ownerSpeedLevel: this.getOwnerSpeedLevel(),
+      ownerWorkLevel: this.getOwnerWorkLevel(),
+      ownerSpeedMultiplier: this.getOwnerSpeedMultiplier(),
+      ownerWorkMultiplier: this.getOwnerWorkSpeedMultiplier(),
     };
   }
 
@@ -3488,6 +3984,12 @@ export class CafeStore {
       emergencyRestockKey: this.getEmergencyRestockKey(),
       emergencyRestockCooldownRemainingSec: this.getEmergencyRestockCooldownRemainingSec(),
       deliveryCapacityLeft: this.getDeliveryCapacityLeft(),
+      ownerSpeedLevel: this.getOwnerSpeedLevel(),
+      ownerWorkLevel: this.getOwnerWorkLevel(),
+      ownerSpeedMultiplier: this.getOwnerSpeedMultiplier(),
+      ownerWorkMultiplier: this.getOwnerWorkSpeedMultiplier(),
+      ownerSpeedUpgrade: this.getOwnerSpeedUpgradeInfo(),
+      ownerWorkUpgrade: this.getOwnerWorkUpgradeInfo(),
     };
   }
 
@@ -3543,6 +4045,8 @@ export class CafeStore {
       speedBoostCooldownUntil: Math.round(this.speedBoostCooldownUntil),
       cashBonusCooldownUntil: Math.round(this.cashBonusCooldownUntil),
       emergencyRestockCooldownUntil: Math.round(this.emergencyRestockCooldownUntil),
+      ownerSpeedLevel: this.getOwnerSpeedLevel(),
+      ownerWorkLevel: this.getOwnerWorkLevel(),
     };
     this.profiles.writeActiveSave(data);
   }
@@ -3845,6 +4349,24 @@ export class CafeStore {
           member.hired = Boolean(entry.hired);
           member.active = Boolean(entry.active && entry.hired);
         }
+        const home = this.getStaffHome(member.id);
+        member.x = home.x;
+        member.z = home.z;
+        member.yaw = home.yaw;
+        member.targetX = home.x;
+        member.targetZ = home.z;
+        member.workTimer = 0;
+        member.routeStep = 0;
+        if (member.hired && member.active && this.clockMinutes < SHIFT_END_MINUTES) {
+          member.shiftPhase = 'working';
+          member.anim = member.id === 'orderManager' ? 'tap' : 'idle';
+        } else if (member.hired && member.active) {
+          member.shiftPhase = 'gone';
+          member.anim = 'idle';
+        } else {
+          member.shiftPhase = 'off';
+          member.anim = 'idle';
+        }
       }
     }
     if (Number.isFinite(data.unlockedDesks)) {
@@ -3857,6 +4379,8 @@ export class CafeStore {
         if (!def) continue;
         if (entry.deskIndex < 0 || entry.deskIndex >= this.unlockedDesks) continue;
         if (this.officeWorkers.some((w) => w.deskIndex === entry.deskIndex)) continue;
+        const spot = OFFICE_DESK_SPOTS[entry.deskIndex];
+        const working = this.clockMinutes < SHIFT_END_MINUTES;
         this.officeWorkers.push({
           id: `office-${this.nextWorkerId++}`,
           deskIndex: entry.deskIndex,
@@ -3869,6 +4393,13 @@ export class CafeStore {
           suitHex: def.suitHex,
           accentHex: def.accentHex,
           gender: def.gender,
+          x: spot ? spot.x : 0,
+          y: WORLD.floor2Y,
+          z: spot ? spot.z : 0,
+          yaw: spot ? spot.facingYaw : 0,
+          anim: working ? 'type' : 'idle',
+          shiftPhase: working ? 'working' : 'gone',
+          routeStep: 0,
         });
       }
     }
@@ -3912,5 +4443,16 @@ export class CafeStore {
       now,
       REWARD_RESTOCK_COOLDOWN_SEC * 1000,
     );
+
+    // Step 18A: Owner Skills levels (legacy saves default cleanly to Lv. 1).
+    const rawSpeedLevel = Number(data.ownerSpeedLevel);
+    const rawWorkLevel = Number(data.ownerWorkLevel);
+    this.ownerSpeedLevel = Number.isFinite(rawSpeedLevel)
+      ? clamp(Math.floor(rawSpeedLevel), 1, OWNER_UPGRADE_MAX_LEVEL)
+      : 1;
+    this.ownerWorkLevel = Number.isFinite(rawWorkLevel)
+      ? clamp(Math.floor(rawWorkLevel), 1, OWNER_UPGRADE_MAX_LEVEL)
+      : 1;
+    this.shiftEndTriggered = this.clockMinutes >= SHIFT_END_MINUTES;
   }
 }

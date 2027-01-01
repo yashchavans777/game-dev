@@ -11,6 +11,8 @@ import type {
   InventoryKey,
   OfficePcTabData,
   OfficeWorkerTier,
+  OwnerUpgradeId,
+  OwnerUpgradeInfo,
 } from '../game/types.ts';
 
 type TabKey = 'inventory' | 'upgrades' | 'cafeStaff' | 'officeStaff' | 'overview';
@@ -26,6 +28,8 @@ export interface OfficePcModalCallbacks {
   onDismissOfficeWorker: (workerId: string) => void;
   /** Step 17: rewarded free emergency restock box when low stock is detected. */
   onClaimEmergencyRestock?: () => void;
+  /** Step 18A: Owner Skills upgrades (speed / work). */
+  onBuyOwnerUpgrade?: (id: OwnerUpgradeId) => void;
 }
 
 const INVENTORY_KEYS: readonly InventoryKey[] = [
@@ -50,6 +54,8 @@ const PC_ICONS = {
   office: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="2.5" fill="#FDE047" stroke="#0B1324" stroke-width="2"/><path d="M8.5 8V6a2 2 0 012-2h3a2 2 0 012 2v2M3 13h18" stroke="#0B1324" stroke-width="2"/></svg>`,
   desk: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="9" width="18" height="4" rx="1.2" fill="#F59E0B" stroke="#0B1324" stroke-width="2"/><path d="M5.5 13v7M18.5 13v7M14 5h4v4h-4z" fill="#BAE6FD" stroke="#0B1324" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   tray: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="2.5" y="8" width="19" height="9" rx="3" fill="#CBD5E1" stroke="#0B1324" stroke-width="2.2"/><path d="M5 11.5h14" stroke="#F8FAFC" stroke-width="1.8" stroke-linecap="round"/><path d="M6.5 17v2M17.5 17v2" stroke="#0B1324" stroke-width="2" stroke-linecap="round"/><circle cx="8.5" cy="5.8" r="1.5" fill="#FACC15" stroke="#0B1324" stroke-width="1.2"/><path d="M12 6.2l.5-1.8M15.5 5.8l-.3-1.5" stroke="#FACC15" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  speed: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 2L4.5 13.5H11L9.5 22 19 10h-6.5L13 2z" fill="#FDE047" stroke="#0B1324" stroke-width="2" stroke-linejoin="round"/></svg>`,
+  work: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="#A7F3D0" stroke="#0B1324" stroke-width="2"/><path d="M12 7v5l3.5 2" stroke="#0B1324" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   chart: `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="12" width="4" height="8" rx="1" fill="#A78BFA" stroke="#0B1324" stroke-width="1.8"/><rect x="10" y="8" width="4" height="12" rx="1" fill="#38BDF8" stroke="#0B1324" stroke-width="1.8"/><rect x="16.5" y="4" width="4" height="16" rx="1" fill="#4ADE80" stroke="#0B1324" stroke-width="1.8"/></svg>`,
 } as const;
 
@@ -301,6 +307,8 @@ export class OfficePcModal {
     }
     if (this.activeTab === 'upgrades') {
       const t = data.trayUpgrade;
+      const ownerKey = (u: OwnerUpgradeInfo) =>
+        `${u.id}:${u.level}:${u.nextCost ?? 'max'}:${u.isMaxed ? 1 : 0}:${u.canAfford ? 1 : 0}`;
       return [
         `tray:${data.trayLevel}:${data.maxCarryCapacity}:${data.carriedItems.length}`,
         t.level,
@@ -310,6 +318,9 @@ export class OfficePcModal {
         t.nextCost ?? 'max',
         t.isMaxed ? 1 : 0,
         data.cash >= (t.nextCost ?? Number.MAX_SAFE_INTEGER) ? 1 : 0,
+        `owner:${data.ownerSpeedLevel}:${data.ownerWorkLevel}`,
+        ownerKey(data.ownerSpeedUpgrade),
+        ownerKey(data.ownerWorkUpgrade),
       ].join('|');
     }
     if (this.activeTab === 'cafeStaff') {
@@ -377,6 +388,8 @@ export class OfficePcModal {
       this.callbacks.onClaimEmergencyRestock?.();
     } else if (action === 'upgrade-tray') {
       this.callbacks.onUpgradeTray();
+    } else if (action === 'upgrade-owner') {
+      this.callbacks.onBuyOwnerUpgrade?.(id as OwnerUpgradeId);
     } else if (action === 'hire-cafe') {
       this.callbacks.onHireCafeStaff(id as CafeStaffRole);
     } else if (action === 'toggle-cafe') {
@@ -501,6 +514,44 @@ export class OfficePcModal {
           ? `Upgrade \u00b7 $${(t.nextCost ?? 0).toLocaleString()}`
           : `Need $${(t.nextCost ?? 0).toLocaleString()}`;
       const disabled = t.isMaxed || !t.canAfford;
+      const ownerCard = (u: OwnerUpgradeInfo, icon: string) => {
+        const levelPct = Math.round((u.level / u.maxLevel) * 100);
+        const oBtnClass = u.isMaxed ? 'is-gold' : u.canAfford ? 'is-ok' : '';
+        const oBtnLabel = u.isMaxed
+          ? 'MAXED'
+          : u.canAfford
+            ? `Upgrade · $${(u.nextCost ?? 0).toLocaleString()}`
+            : `Need $${(u.nextCost ?? 0).toLocaleString()}`;
+        const oDisabled = u.isMaxed || !u.canAfford;
+        return `
+          <article class="pc-card is-upgrade-card owner-upgrade-card ${u.isMaxed ? 'is-maxed' : ''}" data-owner-upgrade="${u.id}">
+            <div class="pc-card-head">
+              <span class="pc-item-ico is-owner-skill">${icon}</span>
+              <div class="pc-card-titles">
+                <strong>${escapeHtml(u.label)}</strong>
+                <div class="pc-badge-row">
+                  <span class="stock-pill pill-owner-level">Lv. ${u.level} / ${u.maxLevel}</span>
+                  <span class="stock-pill pill-buff">+${u.bonusPct}% ${u.id === 'speed' ? 'Move Speed' : 'Work Speed'}</span>
+                </div>
+              </div>
+            </div>
+            <p class="pc-desc">${escapeHtml(u.description)}${u.isMaxed ? ' Maximum level reached!' : u.nextLevel !== null ? ` Next: Lv. ${u.nextLevel} (+${u.nextBonusPct ?? 0}%).` : ''}</p>
+            <div class="pc-bar is-owner-progress"><span style="width:${levelPct}%"></span></div>
+            <div class="pc-card-footer">
+              <span class="pc-price-tag">${u.isMaxed ? 'Max Level' : u.nextCost !== null ? `$${u.nextCost.toLocaleString()}` : ''}</span>
+              <button
+                type="button"
+                class="pc-action-btn pc-tray-upgrade-btn ${oBtnClass}"
+                data-action="upgrade-owner"
+                data-id="${u.id}"
+                ${oDisabled ? 'disabled' : ''}
+              >
+                ${oBtnLabel}
+              </button>
+            </div>
+          </article>
+        `;
+      };
       this.bodyEl.innerHTML = `
         <div class="pc-grid is-upgrade">
           <article class="pc-card is-upgrade-card ${t.isMaxed ? 'is-maxed' : ''}">
@@ -529,6 +580,12 @@ export class OfficePcModal {
               </button>
             </div>
           </article>
+          <div class="pc-section-label owner-skills-label">
+            <strong>Owner Skills</strong>
+            <span>Level up your own speed &amp; station actions — saved locally and in the cloud.</span>
+          </div>
+          ${ownerCard(data.ownerSpeedUpgrade, PC_ICONS.speed)}
+          ${ownerCard(data.ownerWorkUpgrade, PC_ICONS.work)}
         </div>
       `;
       return;

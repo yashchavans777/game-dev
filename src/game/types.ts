@@ -27,7 +27,25 @@ export type CustomerState =
   | 'drinking'
   | 'leaving';
 
-export type AnimClip = 'idle' | 'walk' | 'run' | 'work' | 'sit';
+export type AnimClip = 'idle' | 'walk' | 'run' | 'work' | 'sit' | 'type' | 'eat' | 'tap';
+
+export type ShiftPhase = 'off' | 'arriving' | 'working' | 'leaving' | 'gone';
+
+export type OwnerUpgradeId = 'speed' | 'work';
+
+export interface OwnerUpgradeInfo {
+  id: OwnerUpgradeId;
+  label: string;
+  description: string;
+  level: number;
+  maxLevel: number;
+  bonusPct: number;
+  nextLevel: number | null;
+  nextBonusPct: number | null;
+  nextCost: number | null;
+  isMaxed: boolean;
+  canAfford: boolean;
+}
 
 export interface Vec3 {
   x: number;
@@ -221,6 +239,8 @@ export interface CafeStaffMember {
   targetZ: number;
   anim: AnimClip;
   workTimer: number;
+  shiftPhase: ShiftPhase;
+  routeStep: number;
 }
 
 export interface OfficeWorker {
@@ -235,6 +255,13 @@ export interface OfficeWorker {
   suitHex: number;
   accentHex: number;
   gender: CharacterGender;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  anim: AnimClip;
+  shiftPhase: ShiftPhase;
+  routeStep: number;
 }
 
 export type OrderTicketType = 'coffee' | 'fries' | 'burger' | 'combo';
@@ -299,7 +326,12 @@ export interface InteractionPrompt {
     | 'prep-rack'
     | 'delivery'
     | 'restock'
-    | 'register';
+    | 'register'
+    | 'owner-sit'
+    | 'owner-seated'
+    | 'cashier-sit'
+    | 'cashier-register'
+    | 'cashier-stand';
   keyLabel: string;
   actionLabel: string;
   detail: string;
@@ -392,6 +424,9 @@ export interface PersistedCafeData {
   speedBoostCooldownUntil?: number;
   cashBonusCooldownUntil?: number;
   emergencyRestockCooldownUntil?: number;
+  /** Step 18A: Owner Skills levels (1..5), sanitized on load for legacy saves. */
+  ownerSpeedLevel?: number;
+  ownerWorkLevel?: number;
 }
 
 export type ProfileProvider = 'guest' | 'google';
@@ -481,6 +516,11 @@ export interface CafeHudSnapshot {
   speedBoostRemainingSec: number;
   speedBoostCooldownRemainingSec: number;
   cashBonusCooldownRemainingSec: number;
+  /** Step 18A: Owner Skills levels and live multipliers. */
+  ownerSpeedLevel: number;
+  ownerWorkLevel: number;
+  ownerSpeedMultiplier: number;
+  ownerWorkMultiplier: number;
 }
 
 export interface OfficePcTabData {
@@ -506,6 +546,13 @@ export interface OfficePcTabData {
   emergencyRestockKey: InventoryKey | null;
   emergencyRestockCooldownRemainingSec: number;
   deliveryCapacityLeft: number;
+  /** Step 18A: Owner Skills upgrade cards. */
+  ownerSpeedLevel: number;
+  ownerWorkLevel: number;
+  ownerSpeedMultiplier: number;
+  ownerWorkMultiplier: number;
+  ownerSpeedUpgrade: OwnerUpgradeInfo;
+  ownerWorkUpgrade: OwnerUpgradeInfo;
 }
 
 export interface BusinessInsight {

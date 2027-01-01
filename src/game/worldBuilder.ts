@@ -4,6 +4,7 @@ import {
   ESPRESSO_MACHINE_SLOTS,
   INVENTORY_SHORT_LABELS,
   OFFICE_DESK_SPOTS,
+  OWNER_CABIN,
   SEAT_SPOTS,
   WORLD,
   ZONES,
@@ -18,12 +19,14 @@ import {
   createDetailedTallPlant,
 } from './cafeProps.ts';
 import {
+  createDetailedCashierStation,
   createDetailedExecDesk,
   createDetailedFloorLamp,
   createDetailedFrontCounter,
   createDetailedWorkerDesk,
 } from './cafeFixtures.ts';
 import {
+  createBrassNameplateTexture,
   createDeliveryBoxLabelTexture,
   createDeliverySpotTexture,
   createGoldenGlowTexture,
@@ -60,6 +63,8 @@ export interface CafeWorldHandle {
   syncSeats: (dirtyIds: Set<number>, drinkingIds: Set<number>) => void;
   syncOfficeDesks: (unlockedDesks: number) => void;
   syncDelivery: (boxes: DeliveryBox[], restockHighlight: boolean) => void;
+  /** Step 18A: meshes that count as clicking the Owner PC monitor/tower. */
+  pcClickTargets: THREE.Object3D[];
   updateAmbient: (dt: number, elapsed: number, pcNearby: boolean, slots: CookingSlot[]) => void;
   dispose: () => void;
 }
@@ -300,6 +305,18 @@ export function buildCafeWorld(
   // ---- Floor 1: Front Counter / Order Station ----
   root.add(createDetailedFrontCounter());
   collision.addBox('counter-front', -4.25, 2.25, -2.25, -1.02, 0, 1.6);
+  // Step 18A: dedicated Cashier Desk / Station with POS + cash drawer + stool.
+  root.add(createDetailedCashierStation());
+  collision.addBox('cashier-desk', ZONES.cashierDesk.x - 0.62, ZONES.cashierDesk.x + 0.78, -2.38, -1.02, 0, 1.66);
+  collision.addBox(
+    'cashier-stool',
+    ZONES.cashierSeat.x - 0.3,
+    ZONES.cashierSeat.x + 0.3,
+    ZONES.cashierSeat.z - 0.32,
+    ZONES.cashierSeat.z + 0.32,
+    0,
+    1.25,
+  );
 
   // ---- Floor 1: Back Kitchen / Espresso Prep Counter ----
   const prepBase = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.94, 1.05), darkWoodMat);
@@ -521,6 +538,15 @@ export function buildCafeWorld(
     column.position.set(cx, (f2Y - 0.2) / 2, WORLD.mezzanineEdgeZ);
     column.castShadow = true;
     root.add(column);
+    collision.addBox(
+      `column-${cx}`,
+      cx - 0.16,
+      cx + 0.16,
+      WORLD.mezzanineEdgeZ - 0.16,
+      WORLD.mezzanineEdgeZ + 0.16,
+      0,
+      f2Y - 0.2,
+    );
   }
 
   // ---- Floor 2: Manager's Executive Desk & Interactive Office PC ----
@@ -532,8 +558,120 @@ export function buildCafeWorld(
   rug.receiveShadow = true;
   root.add(rug);
 
-  root.add(createDetailedExecDesk(f2Y));
+  const execDesk = createDetailedExecDesk(f2Y);
+  root.add(execDesk);
+  const pcClickTargets: THREE.Object3D[] = [];
+  execDesk.traverse((obj) => {
+    if (obj.userData.pcClickTarget) pcClickTargets.push(obj);
+  });
   collision.addBox('exec-desk', ZONES.officePc.x - 1.42, ZONES.officePc.x + 1.42, ZONES.officePc.z - 0.68, ZONES.officePc.z + 0.68, f2Y, f2Y + 1.5);
+  // Step 18A: executive chair collider (sitter teleports onto seat via prompt).
+  const execChairZ = ZONES.officePc.z - 0.98;
+  collision.addBox(
+    'exec-chair',
+    ZONES.officePc.x - 0.34,
+    ZONES.officePc.x + 0.34,
+    execChairZ - 0.38,
+    execChairZ + 0.38,
+    f2Y,
+    f2Y + 1.2,
+  );
+
+  // ---- Step 18A: Owner's modern glass cabin enclosing the executive desk zone ----
+  {
+    const cab = OWNER_CABIN;
+    const t = cab.wallThickness;
+    const cabY = f2Y;
+    const h = cab.height;
+    const glassWallMat = new THREE.MeshPhysicalMaterial({
+      color: 0xa8d8f0,
+      transparent: true,
+      opacity: 0.16,
+      roughness: 0.06,
+      metalness: 0.02,
+      transmission: 0.25,
+      clearcoat: 1,
+      clearcoatRoughness: 0.05,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1c222b, roughness: 0.34, metalness: 0.72 });
+    const addPanel = (x0: number, x1: number, z0: number, z1: number, id: string, solid = false) => {
+      const w = x1 - x0;
+      const d = z1 - z0;
+      const cx = (x0 + x1) / 2;
+      const cz = (z0 + z1) / 2;
+      // Low aluminum sill + top header + glass infill
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(w, 0.12, d), frameMat);
+      sill.position.set(cx, cabY + 0.06, cz);
+      sill.castShadow = true;
+      sill.receiveShadow = true;
+      root.add(sill);
+      const header = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), frameMat);
+      header.position.set(cx, cabY + h - 0.05, cz);
+      header.castShadow = true;
+      root.add(header);
+      if (!solid) {
+        const glass = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.max(0.025, w - 0.04), h - 0.22, Math.max(0.025, d - 0.04)),
+          glassWallMat,
+        );
+        glass.position.set(cx, cabY + h / 2 + 0.01, cz);
+        glass.renderOrder = 2;
+        root.add(glass);
+      }
+      collision.addBox(id, x0, x1, z0, z1, f2Y, f2Y + h);
+    };
+    // Side and back walls
+    addPanel(cab.minX, cab.minX + t, cab.minZ, cab.maxZ, 'cabin-wall-left');
+    addPanel(cab.maxX - t, cab.maxX, cab.minZ, cab.maxZ, 'cabin-wall-right');
+    addPanel(cab.minX, cab.maxX, cab.minZ, cab.minZ + t, 'cabin-wall-back');
+    // Front wall split around the open doorway
+    addPanel(cab.minX, cab.doorMinX, cab.maxZ - t, cab.maxZ, 'cabin-wall-front-left');
+    addPanel(cab.doorMaxX, cab.maxX, cab.maxZ - t, cab.maxZ, 'cabin-wall-front-right');
+
+    // Vertical dark aluminum mullions at corners, doorway jambs and along the glass walls
+    const postGeom = new THREE.BoxGeometry(0.085, h, 0.085);
+    const postAt = (x: number, z: number) => {
+      const post = new THREE.Mesh(postGeom, frameMat);
+      post.position.set(x, cabY + h / 2, z);
+      post.castShadow = true;
+      root.add(post);
+    };
+    for (const x of [cab.minX + 0.04, cab.doorMinX, cab.doorMaxX, cab.maxX - 0.04]) {
+      postAt(x, cab.maxZ - 0.04);
+    }
+    for (const x of [cab.minX + 0.04, cab.maxX - 0.04]) {
+      postAt(x, cab.minZ + 0.04);
+    }
+    for (const x of [cab.minX + t + 0.9, (cab.minX + cab.maxX) / 2, cab.maxX - t - 0.9]) {
+      postAt(x, cab.minZ + 0.04);
+    }
+    for (const z of [cab.minZ + 1.2, (cab.minZ + cab.maxZ) / 2, cab.maxZ - 1.0]) {
+      postAt(cab.minX + 0.04, z);
+      postAt(cab.maxX - 0.04, z);
+    }
+    // Doorway header trim
+    const doorHeader = new THREE.Mesh(
+      new THREE.BoxGeometry(cab.doorMaxX - cab.doorMinX + 0.16, 0.12, 0.2),
+      frameMat,
+    );
+    doorHeader.position.set((cab.doorMinX + cab.doorMaxX) / 2, cabY + h - 0.05, cab.maxZ - t / 2);
+    doorHeader.castShadow = true;
+    root.add(doorHeader);
+    // Small glass cabin nameplate above the doorway
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(1.05, 0.2, 0.035),
+      new THREE.MeshStandardMaterial({
+        map: createBrassNameplateTexture(),
+        color: 0xffffff,
+        roughness: 0.3,
+        metalness: 0.75,
+      }),
+    );
+    plate.position.set((cab.doorMinX + cab.doorMaxX) / 2, cabY + h - 0.28, cab.maxZ + 0.02);
+    root.add(plate);
+  }
 
   // Floating pulsing cyan interaction ring in front of the Office PC
   const pcBeacon = new THREE.Mesh(
@@ -586,7 +724,7 @@ export function buildCafeWorld(
   collision.addBox('office-shelf', 2.05, 4.35, -9.1, -8.35, f2Y, f2Y + 2.3);
 
   // Office plants & growth poster
-  root.add(createDetailedTallPlant(9.0, f2Y, -7.8));
+  root.add(createDetailedTallPlant(8.0, f2Y, -7.35));
   root.add(createDetailedTallPlant(8.8, f2Y, -1.6));
 
   const growthFrame = new THREE.Mesh(
@@ -606,6 +744,30 @@ export function buildCafeWorld(
     const locked = createLockedDeskBlueprint(spot.x, f2Y, spot.z);
     root.add(active, locked);
     officeDeskGroups.push({ active, locked });
+
+    // Step 18A: all unlocked AND locked desk footprints + worker chairs block movement.
+    // Desk top local footprint: x ±0.9, z 0.16..1.08, rotated by facingYaw (0 or π).
+    const flip = Math.cos(spot.facingYaw) < 0;
+    const zNear = flip ? spot.z - 1.08 : spot.z + 0.16;
+    const zFar = flip ? spot.z - 0.16 : spot.z + 1.08;
+    collision.addBox(
+      `office-desk-${spot.index}`,
+      spot.x - 0.9,
+      spot.x + 0.9,
+      Math.min(zNear, zFar),
+      Math.max(zNear, zFar),
+      f2Y,
+      f2Y + 1.42,
+    );
+    collision.addBox(
+      `office-chair-${spot.index}`,
+      spot.x - 0.32,
+      spot.x + 0.32,
+      spot.z - 0.34,
+      spot.z + 0.34,
+      f2Y,
+      f2Y + 1.05,
+    );
   }
 
   // ---- Step 9: Delivery Spot (exterior) & Restock Zone (interior) ----
@@ -762,6 +924,7 @@ export function buildCafeWorld(
 
   return {
     root,
+    pcClickTargets,
     updateCafeName: (cafeName: string) => {
       if (storefrontSignMat.map) storefrontSignMat.map.dispose();
       storefrontSignMat.map = createStorefrontSignTexture(cafeName);

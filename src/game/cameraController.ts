@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WORLD } from './constants.ts';
+import { OWNER_CABIN, WORLD, ZONES } from './constants.ts';
 import type { CameraMode, GamePhase } from './types.ts';
 
 interface CameraAabb {
@@ -26,6 +26,8 @@ export interface CameraFrameInput {
   isCarryingBox: boolean;
   nearStation: boolean;
   nearDeliverySpot: boolean;
+  /** Step 18A: framed workstation camera while seated at the Owner or Cashier desk. */
+  seatMode?: 'none' | 'owner' | 'cashier';
 }
 
 const WALL_PADDING = 0.4;
@@ -152,6 +154,37 @@ export class ProCameraController {
       // West stair landing slab
       { minX: -10.05, maxX: -6.55, minY: WORLD.floor2Y - 0.36, maxY: WORLD.floor2Y + 0.08, minZ: -9.0, maxZ: -4.3 },
     );
+    // Step 18A: structural support columns + front counter + menu board.
+    for (const cx of [-6.5, 2.35, 9.5]) {
+      this.occluders.push({
+        minX: cx - 0.16,
+        maxX: cx + 0.16,
+        minY: 0,
+        maxY: WORLD.floor2Y - 0.2,
+        minZ: WORLD.mezzanineEdgeZ - 0.16,
+        maxZ: WORLD.mezzanineEdgeZ + 0.16,
+      });
+    }
+    this.occluders.push(
+      // Front service counter block
+      { minX: -4.3, maxX: 2.3, minY: 0, maxY: 1.65, minZ: -2.4, maxZ: -1.0 },
+      // Hanging menu board above the counter
+      { minX: -3.2, maxX: 1.2, minY: 2.1, maxY: 4.0, minZ: -0.68, maxZ: -0.48 },
+    );
+    // Step 18A: Owner glass cabin walls (keeps camera from clipping through glass/frame).
+    {
+      const cab = OWNER_CABIN;
+      const t = cab.wallThickness;
+      const y0 = WORLD.floor2Y;
+      const y1 = WORLD.floor2Y + cab.height;
+      this.occluders.push(
+        { minX: cab.minX, maxX: cab.minX + t, minY: y0, maxY: y1, minZ: cab.minZ, maxZ: cab.maxZ },
+        { minX: cab.maxX - t, maxX: cab.maxX, minY: y0, maxY: y1, minZ: cab.minZ, maxZ: cab.maxZ },
+        { minX: cab.minX, maxX: cab.maxX, minY: y0, maxY: y1, minZ: cab.minZ, maxZ: cab.minZ + t },
+        { minX: cab.minX, maxX: cab.doorMinX, minY: y0, maxY: y1, minZ: cab.maxZ - t, maxZ: cab.maxZ },
+        { minX: cab.doorMaxX, maxX: cab.maxX, minY: y0, maxY: y1, minZ: cab.maxZ - t, maxZ: cab.maxZ },
+      );
+    }
   }
 
   public update(camera: THREE.PerspectiveCamera, input: CameraFrameInput): void {
@@ -172,6 +205,37 @@ export class ProCameraController {
       this.smoothPos.lerp(this.desiredPos, blend);
       this.smoothLook.lerp(this.desiredLook, blend);
       this.smoothFov += (BASE_FOV - this.smoothFov) * (1 - Math.exp(-5.0 * dt));
+    } else if (input.seatMode === 'owner' || input.seatMode === 'cashier') {
+      // Step 18A: fixed over-the-shoulder workstation framing so the seated
+      // character, desk and monitors/POS stay clearly visible inside the room.
+      if (input.seatMode === 'owner') {
+        this.desiredPos.set(
+          ZONES.ownerSeat.x - 1.72,
+          ZONES.ownerSeat.y + 2.32,
+          ZONES.ownerSeat.z - 1.07,
+        );
+        this.desiredLook.set(
+          ZONES.ownerSeat.x + 0.04,
+          ZONES.ownerSeat.y + 1.16,
+          ZONES.ownerSeat.z + 0.78,
+        );
+      } else {
+        this.desiredPos.set(
+          ZONES.cashierSeat.x - 1.88,
+          ZONES.cashierSeat.y + 2.5,
+          ZONES.cashierSeat.z - 1.48,
+        );
+        this.desiredLook.set(
+          ZONES.cashierSeat.x + 0.14,
+          ZONES.cashierSeat.y + 1.14,
+          ZONES.cashierSeat.z + 0.24,
+        );
+      }
+      const targetFov = 54;
+      this.smoothFov += (targetFov - this.smoothFov) * (1 - Math.exp(-5.0 * dt));
+      this.smoothPos.lerp(this.desiredPos, 1 - Math.exp(-6.0 * dt));
+      this.smoothLook.lerp(this.desiredLook, 1 - Math.exp(-7.5 * dt));
+      this.lastCollideDist = BASE_FOLLOW_DIST;
     } else {
       const isOutdoors = input.nearDeliverySpot || input.playerPos.z > WORLD.doorZ - 0.3;
       const isCarrying = input.isCarryingTray || input.isCarryingBox;
@@ -275,7 +339,12 @@ export class ProCameraController {
 
       let resolvedDist = rayLen;
       if (tHit < 1 && rayLen > 0.01) {
-        resolvedDist = Math.max(MIN_COLLIDE_DIST, rayLen * tHit - WALL_PADDING);
+        const hitDist = rayLen * tHit;
+        // Step 18A: never push past a thin occluder (e.g. structural columns) just to
+        // satisfy a minimum distance — pull in toward the player instead so the
+        // camera always stays on the player's side of the blocked sightline.
+        const pad = Math.min(WALL_PADDING, Math.max(0.06, hitDist * 0.3));
+        resolvedDist = Math.max(0.08, Math.min(MIN_COLLIDE_DIST, hitDist - pad));
         const scale = resolvedDist / rayLen;
         this.safePos.set(
           this.desiredLook.x + rx * scale,

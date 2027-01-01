@@ -469,3 +469,25 @@ export function createWoodSlatLabelTexture(text: string): THREE.CanvasTexture {
   texture.needsUpdate = true;
   return texture;
 }
+
+export function createBrassNameplateTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(512, 96);
+  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  grad.addColorStop(0, '#f3d27a');
+  grad.addColorStop(0.5, '#c9963f');
+  grad.addColorStop(1, '#8f6420');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.strokeStyle = '#5b3b10';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(5, 5, canvas.width - 10, canvas.height - 10);
+  ctx.fillStyle = '#31200a';
+  ctx.font = '800 44px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('OWNER', canvas.width / 2, canvas.height / 2 + 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}

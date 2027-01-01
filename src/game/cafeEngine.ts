@@ -64,6 +64,7 @@ const TICKET_BASE_H = 0.4;
 const TICKET_Y_OFFSET = 2.36;
 const TICKET_OUTLINE = '#0b1324';
 const TICKET_FAR_OPACITY = 0.42;
+const SEAT_STAND_DURATION = 0.26;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
@@ -607,6 +608,16 @@ export class CafeEngine {
   private playerYaw = Math.PI;
   private playerAnim: AnimClip = 'idle';
   private playerWorkTimer = 0;
+  private seatMode: 'none' | 'owner' | 'cashier' = 'none';
+  private standTimer = 0;
+  private standFromYaw = 0;
+  private standToYaw = 0;
+  private readonly standFrom = new THREE.Vector3();
+  private readonly standTo = new THREE.Vector3();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private pointerDownX = 0;
+  private pointerDownY = 0;
 
   private readonly staffRigs = new Map<CafeStaffRole, CharacterRig>();
   private readonly officeWorkerRigs = new Map<string, CharacterRig>();
@@ -758,14 +769,42 @@ export class CafeEngine {
     if (this.adPaused || this.store.phase !== 'playing') return;
     const prompt = this.store.prompt;
     if (!prompt) return;
+    const workSpeed = this.store.getOwnerWorkSpeedMultiplier();
 
+    if (prompt.id === 'owner-sit') {
+      this.sitAt('owner');
+      return;
+    }
+    if (prompt.id === 'owner-seated') {
+      this.playerWorkTimer = 0;
+      this.callbacks.onOpenOfficePc();
+      return;
+    }
+    if (prompt.id === 'cashier-sit') {
+      this.sitAt('cashier');
+      return;
+    }
+    if (prompt.id === 'cashier-stand') {
+      this.standUp();
+      return;
+    }
+    if (prompt.id === 'cashier-register') {
+      const checkoutId = prompt.targetCheckoutId ?? this.store.pendingCheckouts[0]?.id ?? '';
+      this.playerWorkTimer = 0.55 / workSpeed;
+      if (this.store.checkoutMode === 'register') {
+        this.callbacks.onOpenCashRegister(checkoutId);
+      } else {
+        this.store.quickCheckout(checkoutId || undefined);
+      }
+      return;
+    }
     if (prompt.id === 'office-pc' || prompt.id === 'storage') {
-      this.playerWorkTimer = 0.6;
+      this.playerWorkTimer = 0.6 / workSpeed;
       this.callbacks.onOpenOfficePc();
       return;
     }
     if (prompt.id === 'register') {
-      this.playerWorkTimer = 0.75;
+      this.playerWorkTimer = 0.75 / workSpeed;
       const checkoutId = prompt.targetCheckoutId ?? this.store.pendingCheckouts[0]?.id ?? '';
       if (this.store.checkoutMode === 'register') {
         this.callbacks.onOpenCashRegister(checkoutId);
@@ -775,54 +814,89 @@ export class CafeEngine {
       return;
     }
     if (prompt.id === 'counter') {
-      this.playerWorkTimer = 0.7;
+      this.playerWorkTimer = 0.7 / workSpeed;
       this.store.manualTakeNextOrder();
       return;
     }
     if (prompt.id === 'espresso') {
-      this.playerWorkTimer = 0.9;
+      this.playerWorkTimer = 0.9 / workSpeed;
       this.store.manualBrewOrServe();
       return;
     }
     if (prompt.id === 'table-serve' && typeof prompt.targetSeatId === 'number') {
-      this.playerWorkTimer = 0.65;
+      this.playerWorkTimer = 0.65 / workSpeed;
       this.store.serveSeat(prompt.targetSeatId);
       return;
     }
     if (prompt.id === 'table-clean' && typeof prompt.targetSeatId === 'number') {
-      this.playerWorkTimer = 0.8;
+      this.playerWorkTimer = 0.8 / workSpeed;
       this.store.manualCleanSeat(prompt.targetSeatId);
       return;
     }
     if (prompt.id === 'delivery') {
-      this.playerWorkTimer = 0.45;
+      this.playerWorkTimer = 0.45 / workSpeed;
       this.store.interactDeliverySpot();
       return;
     }
     if (prompt.id === 'restock') {
-      this.playerWorkTimer = 0.65;
+      this.playerWorkTimer = 0.65 / workSpeed;
       this.store.interactRestockZone();
       return;
     }
     if (prompt.id === 'trash') {
-      this.playerWorkTimer = 0.5;
+      this.playerWorkTimer = 0.5 / workSpeed;
       this.store.interactTrashBin();
       return;
     }
     if (prompt.id === 'prep-rack') {
-      this.playerWorkTimer = 0.45;
+      this.playerWorkTimer = 0.45 / workSpeed;
       this.store.interactPrepRack();
       return;
     }
     if ((prompt.id === 'fryer' || prompt.id === 'grill') && prompt.targetSlotId) {
-      this.playerWorkTimer = 0.7;
+      this.playerWorkTimer = 0.7 / workSpeed;
       this.store.interactKitchenSlot(prompt.targetSlotId);
       return;
     }
     if (prompt.id === 'assembly') {
-      this.playerWorkTimer = 0.75;
+      this.playerWorkTimer = 0.75 / workSpeed;
       this.store.interactAssemblyCounter();
     }
+  }
+
+  private sitAt(mode: 'owner' | 'cashier'): void {
+    this.seatMode = mode;
+    this.standTimer = 0;
+    this.playerRunning = false;
+    this.playerWorkTimer = 0;
+    this.keysDown.delete('KeyW');
+    this.keysDown.delete('KeyA');
+    this.keysDown.delete('KeyS');
+    this.keysDown.delete('KeyD');
+    if (mode === 'owner') {
+      this.playerPos.set(ZONES.ownerSeat.x, ZONES.ownerSeat.y, ZONES.ownerSeat.z);
+      this.playerYaw = 0;
+      this.playerAnim = 'type';
+    } else {
+      this.playerPos.set(ZONES.cashierSeat.x, ZONES.cashierSeat.y, ZONES.cashierSeat.z);
+      this.playerYaw = 0;
+      this.playerAnim = 'sit';
+    }
+    this.playerRig.root.position.copy(this.playerPos);
+    this.playerRig.root.rotation.y = this.playerYaw;
+  }
+
+  private standUp(): void {
+    if (this.seatMode === 'none') return;
+    const mode = this.seatMode;
+    this.seatMode = 'none';
+    const stand = mode === 'owner' ? ZONES.ownerStand : ZONES.cashierStand;
+    this.standFrom.copy(this.playerPos);
+    this.standFromYaw = this.playerYaw;
+    this.standTo.set(stand.x, stand.y, stand.z);
+    this.standToYaw = 0;
+    this.standTimer = SEAT_STAND_DURATION;
+    this.playerAnim = 'idle';
   }
 
   public refreshBranding(cafeName: string, gender: CharacterGender): void {
@@ -858,6 +932,7 @@ export class CafeEngine {
         roleApron: member.id === 'cook' || member.id === 'orderManager',
         chefCap: member.id === 'cook',
         badgeColor: member.badgeColor,
+        typing: member.id === 'orderManager',
       });
       rig.root.visible = member.hired;
       rig.root.position.set(member.x, 0, member.z);
@@ -927,6 +1002,8 @@ export class CafeEngine {
     this.isDraggingCamera = true;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
+    this.pointerDownX = e.clientX;
+    this.pointerDownY = e.clientY;
   };
 
   private readonly handlePointerMove = (e: PointerEvent): void => {
@@ -948,8 +1025,29 @@ export class CafeEngine {
     this.cameraZoom = Math.max(0.78, Math.min(1.38, this.cameraZoom + e.deltaY * 0.0008));
   };
 
-  private readonly handlePointerUp = (): void => {
+  private readonly handlePointerUp = (e: PointerEvent): void => {
+    const wasDragging = this.isDraggingCamera;
     this.isDraggingCamera = false;
+    if (!wasDragging) return;
+    if (this.store.phase !== 'playing' || this.modalOpen || this.adPaused) return;
+    const moved = Math.abs(e.clientX - this.pointerDownX) + Math.abs(e.clientY - this.pointerDownY);
+    if (moved > 7) return;
+    // Step 18A: clicking the 3D Owner PC monitor/tower opens the Office PC modal.
+    const onFloor2 = this.playerPos.y >= WORLD.floor2Y - 1.2;
+    if (this.seatMode !== 'owner' && !onFloor2) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this.pointerNdc.set(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.world.pcClickTargets, false);
+    if (hits.length > 0) {
+      this.playerWorkTimer = 0.3;
+      this.callbacks.onOpenOfficePc();
+    }
   };
 
   private readonly handleContextMenu = (e: MouseEvent): void => {
@@ -1089,6 +1187,49 @@ export class CafeEngine {
       this.playerWorkTimer = Math.max(0, this.playerWorkTimer - dt);
     }
 
+    // Step 18A: seated at Owner Desk or Cashier Desk — WASD stands smoothly.
+    if (this.seatMode !== 'none') {
+      this.playerRunning = false;
+      if (hasMove) {
+        this.standUp();
+      } else {
+        if (this.seatMode === 'owner') {
+          this.playerPos.set(ZONES.ownerSeat.x, ZONES.ownerSeat.y, ZONES.ownerSeat.z);
+          this.playerYaw = 0;
+          this.playerAnim = 'type';
+        } else {
+          this.playerPos.set(ZONES.cashierSeat.x, ZONES.cashierSeat.y, ZONES.cashierSeat.z);
+          this.playerYaw = 0;
+          this.playerAnim = 'sit';
+        }
+        this.playerRig.root.position.copy(this.playerPos);
+        this.playerRig.root.rotation.y = this.playerYaw;
+        this.playerRig.update(dt, this.playerAnim);
+        return;
+      }
+    }
+
+    if (this.standTimer > 0) {
+      this.standTimer = Math.max(0, this.standTimer - dt);
+      const t = 1 - this.standTimer / SEAT_STAND_DURATION;
+      const e = t * t * (3 - 2 * t);
+      this.playerPos.set(
+        this.standFrom.x + (this.standTo.x - this.standFrom.x) * e,
+        this.standFrom.y + (this.standTo.y - this.standFrom.y) * e,
+        this.standFrom.z + (this.standTo.z - this.standFrom.z) * e,
+      );
+      let yawDiff = this.standToYaw - this.standFromYaw;
+      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      this.playerYaw = this.standFromYaw + yawDiff * e;
+      this.playerAnim = 'idle';
+      if (this.standTimer <= 0) this.playerPos.copy(this.standTo);
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerYaw;
+      this.playerRig.update(dt, this.playerAnim);
+      return;
+    }
+
     if (hasMove) {
       const len = Math.hypot(forward, strafe);
       const nf = forward / len;
@@ -1102,7 +1243,8 @@ export class CafeEngine {
 
       const moveX = camForwardX * nf + camRightX * ns;
       const moveZ = camForwardZ * nf + camRightZ * ns;
-      const boostMultiplier = this.store.getSpeedBoostMultiplier();
+      const boostMultiplier =
+        this.store.getSpeedBoostMultiplier() * this.store.getOwnerSpeedMultiplier();
       const speed = (isRunning ? 6.4 : 3.85) * boostMultiplier;
 
       const nextX = this.playerPos.x + moveX * speed * dt;
@@ -1140,23 +1282,32 @@ export class CafeEngine {
     const promptId = this.store.prompt?.id;
 
     const nearStation =
-      playerFloor === 1 &&
-      (promptId === 'fryer' ||
-        promptId === 'grill' ||
-        promptId === 'espresso' ||
-        promptId === 'assembly' ||
-        promptId === 'register' ||
-        promptId === 'counter' ||
-        promptId === 'prep-rack' ||
-        promptId === 'trash' ||
-        Math.hypot(px - ZONES.counterFront.x, pz - ZONES.counterFront.z) <= 2.3 ||
-        Math.hypot(px - ZONES.counterBehind.x, pz - ZONES.counterBehind.z) <= 2.3 ||
-        Math.hypot(px - ZONES.espressoStation.x, pz - ZONES.espressoStation.z) <= 2.4 ||
-        Math.hypot(px - ZONES.assemblyStation.x, pz - ZONES.assemblyStation.z) <= 2.4 ||
-        Math.hypot(px - KITCHEN_SLOT_COORDS['fryer-1'].x, pz - KITCHEN_SLOT_COORDS['fryer-1'].z) <= 2.4 ||
-        Math.hypot(px - KITCHEN_SLOT_COORDS['fryer-2'].x, pz - KITCHEN_SLOT_COORDS['fryer-2'].z) <= 2.4 ||
-        Math.hypot(px - KITCHEN_SLOT_COORDS['grill-1'].x, pz - KITCHEN_SLOT_COORDS['grill-1'].z) <= 2.4 ||
-        Math.hypot(px - KITCHEN_SLOT_COORDS['grill-2'].x, pz - KITCHEN_SLOT_COORDS['grill-2'].z) <= 2.4);
+      (playerFloor === 1 &&
+        (promptId === 'fryer' ||
+          promptId === 'grill' ||
+          promptId === 'espresso' ||
+          promptId === 'assembly' ||
+          promptId === 'register' ||
+          promptId === 'cashier-sit' ||
+          promptId === 'cashier-register' ||
+          promptId === 'cashier-stand' ||
+          promptId === 'counter' ||
+          promptId === 'prep-rack' ||
+          promptId === 'trash' ||
+          Math.hypot(px - ZONES.counterFront.x, pz - ZONES.counterFront.z) <= 2.3 ||
+          Math.hypot(px - ZONES.counterBehind.x, pz - ZONES.counterBehind.z) <= 2.3 ||
+          Math.hypot(px - ZONES.cashierSeat.x, pz - ZONES.cashierSeat.z) <= 2.2 ||
+          Math.hypot(px - ZONES.espressoStation.x, pz - ZONES.espressoStation.z) <= 2.4 ||
+          Math.hypot(px - ZONES.assemblyStation.x, pz - ZONES.assemblyStation.z) <= 2.4 ||
+          Math.hypot(px - KITCHEN_SLOT_COORDS['fryer-1'].x, pz - KITCHEN_SLOT_COORDS['fryer-1'].z) <= 2.4 ||
+          Math.hypot(px - KITCHEN_SLOT_COORDS['fryer-2'].x, pz - KITCHEN_SLOT_COORDS['fryer-2'].z) <= 2.4 ||
+          Math.hypot(px - KITCHEN_SLOT_COORDS['grill-1'].x, pz - KITCHEN_SLOT_COORDS['grill-1'].z) <= 2.4 ||
+          Math.hypot(px - KITCHEN_SLOT_COORDS['grill-2'].x, pz - KITCHEN_SLOT_COORDS['grill-2'].z) <= 2.4)) ||
+      (playerFloor === 2 &&
+        (promptId === 'office-pc' ||
+          promptId === 'owner-sit' ||
+          promptId === 'owner-seated' ||
+          Math.hypot(px - ZONES.officePc.x, pz - ZONES.officePc.z) <= 2.9));
 
     const nearDeliverySpot =
       Math.hypot(px - DELIVERY_CONFIG.spot.x, pz - DELIVERY_CONFIG.spot.z) <=
@@ -1177,6 +1328,7 @@ export class CafeEngine {
       isCarryingBox: this.store.heldBox !== null,
       nearStation,
       nearDeliverySpot,
+      seatMode: this.seatMode,
     });
   }
 
@@ -1215,14 +1367,16 @@ export class CafeEngine {
     for (const member of this.store.cafeStaff) {
       const rig = this.staffRigs.get(member.id);
       if (!rig) continue;
-      rig.root.visible = member.hired;
-      if (!member.hired) continue;
-      rig.root.position.set(member.x, 0, member.z);
+      const visible = member.hired && member.shiftPhase !== 'gone';
+      rig.root.visible = visible;
+      if (!visible) continue;
+      const memberY = member.id === 'cook' || member.id === 'cleaner' ? 0 : 0;
+      rig.root.position.set(member.x, memberY, member.z);
       rig.root.rotation.y = member.yaw;
       rig.update(dtApprox, member.active ? member.anim : 'idle');
     }
 
-    // Sync office worker rigs (seated at unlocked desks)
+    // Sync office worker rigs (arriving/leaving commute, or typing at their desk)
     const activeWorkerIds = new Set<string>();
     for (const worker of this.store.officeWorkers) {
       activeWorkerIds.add(worker.id);
@@ -1234,20 +1388,27 @@ export class CafeEngine {
           pantsHex: 0x0f172a,
           accentHex: worker.accentHex,
           blazer: true,
+          typing: true,
         });
         this.scene.add(rig.root);
         this.officeWorkerRigs.set(worker.id, rig);
       }
+      const visible = worker.shiftPhase !== 'gone';
+      rig.root.visible = visible;
+      if (!visible) continue;
       const desk = OFFICE_DESK_SPOTS[worker.deskIndex];
-      if (desk) {
-        rig.root.position.set(desk.x, WORLD.floor2Y, desk.z);
-        rig.root.rotation.y = desk.facingYaw;
-        rig.update(dtApprox, 'sit');
-      }
+      const wx = Number.isFinite(worker.x) ? worker.x : desk?.x ?? 0;
+      const wy = Number.isFinite(worker.y) ? worker.y : WORLD.floor2Y;
+      const wz = Number.isFinite(worker.z) ? worker.z : desk?.z ?? 0;
+      const wyaw = Number.isFinite(worker.yaw) ? worker.yaw : desk?.facingYaw ?? 0;
+      rig.root.position.set(wx, wy, wz);
+      rig.root.rotation.y = wyaw;
+      rig.update(dtApprox, worker.shiftPhase === 'working' ? 'type' : worker.anim || 'idle');
     }
     for (const [id, rig] of this.officeWorkerRigs.entries()) {
       if (!activeWorkerIds.has(id)) {
         this.scene.remove(rig.root);
+        rig.dispose();
         this.officeWorkerRigs.delete(id);
       }
     }
@@ -1433,7 +1594,22 @@ export class CafeEngine {
 
     if (floor === 2) {
       const distPc = Math.hypot(px - ZONES.officePcInteract.x, pz - ZONES.officePcInteract.z);
-      if (distPc <= 2.45) {
+      const distChair = Math.hypot(px - ZONES.ownerSeat.x, pz - ZONES.ownerSeat.z);
+      if (this.seatMode === 'owner') {
+        prompt = {
+          id: 'owner-seated',
+          keyLabel: 'E',
+          actionLabel: 'Open Office PC',
+          detail: 'Press E or click the 3D PC · WASD to stand up',
+        };
+      } else if (distChair <= 1.65 && distChair < distPc) {
+        prompt = {
+          id: 'owner-sit',
+          keyLabel: 'E',
+          actionLabel: 'Sit at Owner Desk',
+          detail: 'Sit down facing the PC to work in your glass office cabin',
+        };
+      } else if (distPc <= 2.45) {
         prompt = {
           id: 'office-pc',
           keyLabel: 'E',
@@ -1441,6 +1617,47 @@ export class CafeEngine {
           detail: 'Supplies, tray upgrades, staff & MBA office team',
         };
       }
+    } else if (this.seatMode === 'cashier') {
+      const front = this.store.pendingCheckouts[0];
+      if (front) {
+        const queueCount = this.store.pendingCheckouts.length;
+        const extra = queueCount > 1 ? ` (+${queueCount - 1} more)` : '';
+        if (this.store.checkoutMode === 'register') {
+          const bonus = Math.max(1, Math.round(front.billDue * CHECKOUT_BONUS_RATE));
+          prompt = {
+            id: 'cashier-register',
+            keyLabel: 'E',
+            actionLabel: `Cashier: Register ${front.orderLabel} ($${front.billDue} · +30%)${extra}`,
+            detail: `Seated at Cashier Desk · exact change earns +$${bonus} bonus tip`,
+            targetCheckoutId: front.id,
+          };
+        } else {
+          prompt = {
+            id: 'cashier-register',
+            keyLabel: 'E',
+            actionLabel: `Cashier: Checkout ${front.orderLabel} ($${front.billDue})${extra}`,
+            detail:
+              queueCount > 1
+                ? `Quick Checkout · ${queueCount} guests waiting to pay`
+                : 'Quick Checkout · press E to collect cash',
+            targetCheckoutId: front.id,
+          };
+        }
+      } else {
+        prompt = {
+          id: 'cashier-stand',
+          keyLabel: 'E',
+          actionLabel: 'Stand Up',
+          detail: 'WASD or E to stand up from the Cashier Desk',
+        };
+      }
+    } else if (Math.hypot(px - ZONES.cashierSeat.x, pz - ZONES.cashierSeat.z) <= 1.5) {
+      prompt = {
+        id: 'cashier-sit',
+        keyLabel: 'E',
+        actionLabel: 'Sit at Cashier Desk',
+        detail: 'Take payments at the register while seated — cash drawer & POS ready',
+      };
     } else {
       // Exterior Delivery Spot (pick up / drop physical cardboard boxes)
       const distDelivery = Math.hypot(px - DELIVERY_CONFIG.spot.x, pz - DELIVERY_CONFIG.spot.z);
